@@ -14,6 +14,7 @@ const FAKE = path.join(__dirname, 'fake-claude.js');
 const FAKE_SIMCTL = path.join(__dirname, 'fake-simctl.js');
 const FAKE_SIMHELPER = path.join(__dirname, 'fake-simhelper.js');
 const FAKE_GH = path.join(__dirname, 'fake-gh.js');
+const FAKE_DIKTE = path.join(__dirname, 'fake-dikte.js');
 
 // Geçici ev klasörü, proje klasörü ve uygulama ayarları
 const TMP = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'claude-panel-test-')));
@@ -24,7 +25,7 @@ const LOG = path.join(TMP, 'fake.log');
 fs.mkdirSync(PROJECT, { recursive: true });
 fs.mkdirSync(USER_DATA, { recursive: true });
 fs.mkdirSync(OUT, { recursive: true });
-for (const f of [FAKE, FAKE_SIMCTL, FAKE_SIMHELPER, FAKE_GH]) fs.chmodSync(f, 0o755);
+for (const f of [FAKE, FAKE_SIMCTL, FAKE_SIMHELPER, FAKE_GH, FAKE_DIKTE]) fs.chmodSync(f, 0o755);
 // Artifact protokolü güvenlik testi: kaynak klasörde gizli dosya, varlık ve klasör dışına çıkan symlink
 fs.writeFileSync(path.join(PROJECT, '.env'), 'GIZLI=1');
 fs.writeFileSync(path.join(PROJECT, 'gizli.json'), '{"anahtar":"GIZLI-123"}');
@@ -123,6 +124,9 @@ const memSession = (cwd, sid) => {
 };
 
 const fakeLog = () => (fs.existsSync(LOG) ? fs.readFileSync(LOG, 'utf8') : '');
+// Sesli dikte: sahte yardımcının günlüğü (tests/fake-dikte.js)
+const DIKTE_LOG = path.join(TMP, 'dikte.log');
+const dikteLog = () => (fs.existsSync(DIKTE_LOG) ? fs.readFileSync(DIKTE_LOG, 'utf8') : '');
 
 // Editörde aç: dış uygulama açılmaz, ne açılacağı bu dosyaya yazılır (opener.js)
 const OPEN_LOG = path.join(TMP, 'open.log');
@@ -185,7 +189,8 @@ async function waitUntil(fn, ms, msg) {
     executablePath: require('electron'),
     // Playwright prefers-color-scheme'i varsayılan olarak 'light' taklit eder; null: panelin kendi teması (nativeTheme) geçer
     colorScheme: null,
-    args: [ROOT, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])],
+    // Sahte mikrofon (Chromium'un deneme sesi) ve izin penceresiz getUserMedia: sesli dikte adımı
+    args: [ROOT, '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', ...(process.platform === 'linux' ? ['--no-sandbox'] : [])],
     env: {
       ...process.env,
       HOME: home,
@@ -202,6 +207,8 @@ async function waitUntil(fn, ms, msg) {
       FAKE_GH_STATE: GH_STATE,
       FAKE_GH_LOG: GH_LOG,
       CLAUDE_PANEL_HOOK_ECHO: '1',
+      CLAUDE_PANEL_DIKTE: FAKE_DIKTE,
+      FAKE_DIKTE_LOG: DIKTE_LOG,
     },
   });
   // Ana süreçteki yakalanmamış hata Electron'da eşzamanlı bir hata kutusu (NSAlert) açar. Kutu kapanana kadar ana süreç modal
@@ -258,17 +265,16 @@ async function waitUntil(fn, ms, msg) {
   }
 
   try {
-    step('Açılış: yan menü (Yeni sohbet + Artifacts), üç hesap ve yeni sohbet ekranı');
-    await page.waitForSelector('.acct');
-    assert.equal(await page.locator('.acct').count(), 3);
+    step('Açılış: yan menü (Yeni sohbet + Artifacts), hesap seçici ve yeni sohbet ekranı');
+    await page.waitForSelector('#acctSwitch .avatar');
+    assert.equal(await page.textContent('#acctSwitch .acct-name'), 'Max');
     assert.deepEqual(await page.$$eval('#nav .nav-item', (o) => o.map((x) => x.children[1].textContent)), ['Yeni sohbet', 'Artifacts']);
     await page.waitForSelector(P + '.recent-row');
     assert.ok(await page.locator('#navNew.on').count(), '"Yeni sohbet" seçili görünmüyor');
 
-    step('Sade düzen: görünümler etkin hesabın altında, "+" sekme gibi, hesap ışığı, sürükleme şeridi');
-    assert.equal(await page.locator('.acct-views').count(), 1, 'görünüm satırları yalnız etkin hesapta olmalı');
-    assert.deepEqual(await page.$$eval('.acct.active .acct-view', (o) => o.map((x) => [x.textContent.trim(), x.classList.contains('on')])),
-      [['Yerel Code', true], ['Web', false]]);
+    step('Sade düzen: Web / Yerel Code anahtarı üst satırda, "+" sekme gibi, hesap ışığı, sürükleme şeridi');
+    assert.deepEqual(await page.$$eval('#modeSwitch button', (o) => o.map((x) => [x.dataset.view, x.classList.contains('on')])),
+      [['chat', false], ['code', true]]);
     assert.ok(await page.isVisible(P + '.tab-add.on .tab-add-label'), 'yeni sohbet ekranında "+" etiketsiz');
     assert.equal(await page.textContent(P + '.tab-add.on .tab-add-label'), 'Yeni sohbet');
     assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.acct-pane.active .aura')).getPropertyValue('--c').trim()),
@@ -323,6 +329,31 @@ async function waitUntil(fn, ms, msg) {
     assert.equal(sb.pressed, 'true');
     assert.ok(sb.right > 200, 'kenar çubuğu ⌘B ile yeniden açılmadı');
     await waitUntil(() => readConfig().sidebarHidden === false, 3000, 'kenar çubuğu açık diye kaydedilmedi');
+
+    step('Kenar çubuğu: hesap seçici menüsü, oturumlar en yeniler ve projeler olarak, proje başlığı açılıp kapanır');
+    await page.click('#acctSwitch');
+    assert.deepEqual(await page.$$eval('.acct-menu .acct-opt', (o) => o.map((x) => [x.querySelector('.acct-name').textContent, x.querySelector('kbd').textContent, x.classList.contains('checked')])),
+      [['İş', '⌘1', false], ['Max', '⌘2', true], ['Pro', '⌘3', false]]);
+    await page.click('.acct-menu .acct-opt[data-id="pro"]');
+    await page.waitForFunction(() => state.active === 'pro' && document.querySelector('#acctSwitch .acct-name').textContent === 'Pro');
+    assert.equal(await page.locator('.acct-menu').count(), 0, 'hesap seçilince menü kapanmadı');
+    await page.waitForSelector('#sbList .sb-empty:has-text("Henüz oturum yok")', { timeout: 15000 }); // Pro'nun oturumu yok
+    await page.click('#acctSwitch');
+    await page.click('.acct-menu .acct-opt[data-id="max"]');
+    await page.waitForFunction(() => state.active === 'max');
+    // Max'in geçmiş oturumu (kayıt dosyası yukarıda) en yenilerde ve WFC projesinin altında; proje kapalı başlar
+    const SBI = `.sb-item[data-sid="${SESSION}"]`;
+    await page.waitForSelector('#sbList .sb-recent ' + SBI, { timeout: 15000 });
+    assert.equal(await page.textContent('#sbList .sb-recent ' + SBI + ' .sb-title'), 'Eski oturumdaki ilk mesaj');
+    const GRP = `#sbList .sb-group[data-dir="${PROJECT}"]`;
+    assert.equal(await page.textContent(GRP + ' .sb-group-name'), 'WFC');
+    assert.equal(await page.locator(GRP + ' .sb-group-body').count(), 0, 'proje başlığı kapalı başlamalı');
+    await page.click(GRP + ' .sb-group-head');
+    await page.waitForSelector(GRP + '.open .sb-group-body ' + SBI);
+    assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('sbGroups'))), { [`max|${PROJECT}`]: true }, 'proje başlığının seçimi saklanmadı');
+    await page.click(GRP + ' .sb-group-head');
+    await page.waitForSelector(GRP + ':not(.open)');
+    assert.ok(await page.isDisabled('#navFwd'), 'ileri düğmesi açılışta etkin');
 
     step('Terminal: hesabın ayar klasörüyle açılıyor');
     await page.evaluate((dir) => launch('max', dir, 'shell'), PROJECT);
@@ -549,7 +580,7 @@ async function waitUntil(fn, ms, msg) {
       const kids = [...bar.children].filter((k) => !k.classList.contains('spacer') && k.getBoundingClientRect().width > 0);
       const mids = kids.map((k) => { const r = k.getBoundingClientRect(); return r.top + r.height / 2; }).sort((x, y) => x - y);
       return {
-        missing: ['.plus-btn', '.connectors-btn', '.skills-btn', '.meta-select', '.cb-place .meta-folder', '.ctx-ring', '.model-btn', '.usage-btn', '.send-btn'].filter((s) => !bar.querySelector(s)),
+        missing: ['.plus-btn', '.connectors-btn', '.skills-btn', '.meta-select', '.cb-place .meta-folder', '.ctx-ring', '.model-btn', '.usage-btn', '.dict-btn', '.send-btn'].filter((s) => !bar.querySelector(s)),
         rows: mids.filter((m, i) => i === 0 || m - mids[i - 1] > 6).length,
         overflow: kids.filter((k) => { const r = k.getBoundingClientRect(); return r.right > br.right + 0.5 || r.left < br.left - 0.5; }).map((k) => k.className),
       };
@@ -768,6 +799,57 @@ async function waitUntil(fn, ms, msg) {
     assert.deepEqual(await page.$$eval(P + '.slash-item', (o) => o.map((x) => [...x.children].map((c) => c.textContent))), [['/tasarim', '<ekran>', 'Arayüz tasarımı yönergeleri']]);
     await page.fill(P + '.composer-input', '');
 
+    step('Sesli dikte: mikrofon düğmesi sesi yardımcıya akıtır, metin imlecin yerine canlı yazılır; düğme bitirir, Esc iptal eder, Enter bitirip gönderir');
+    {
+      const IN = P + '.chat-host.active .composer-input', MIC = P + '.chat-host.active .composer-box .dict-btn';
+      const said = (n) => page.waitForFunction(([sel, n]) => (document.querySelector(sel)?.value || '').split(' ').length >= n, [IN, n], { timeout: 10000 });
+      // 1) Kutuda yazı varken imlecin yerine: önü ve arkası korunur, kutu dikte sürerken salt okunur
+      await page.fill(IN, 'Başı. Sonu');
+      await page.$eval(IN, (el) => el.setSelectionRange(5, 5));
+      await page.click(MIC);
+      await page.waitForSelector(MIC + '.on:not(.finishing)', { timeout: 10000 });
+      assert.ok(await page.$eval(IN, (el) => el.readOnly && el.closest('.composer-box').classList.contains('dictating')), 'dikte sürerken kutu salt okunur değil');
+      await said(5); // "Başı. kısa yanıt dikte Sonu" → metin akıyor
+      assert.match(await page.inputValue(IN), /^Başı\. kısa yanıt dikte/, 'metin imlecin yerine yazılmadı');
+      await page.screenshot({ path: path.join(OUT, 'dikte.png') });
+      await page.click(MIC); // bitir
+      await page.waitForSelector(MIC + ':not(.on)', { timeout: 10000 });
+      const v1 = await page.inputValue(IN);
+      assert.match(v1, /^Başı\. kısa yanıt dikte( \S+)* Sonu$/, 'bitirince metin yanlış: ' + v1);
+      assert.equal(await page.$eval(IN, (el) => el.readOnly), false, 'bitince kutu salt okunur kaldı');
+      const m1 = dikteLog().match(/^DIKTE bitti bayt=(\d+)$/m);
+      assert.ok(m1 && Number(m1[1]) >= 16000, 'mikrofonun sesi yardımcıya ulaşmadı: ' + dikteLog());
+      assert.match(dikteLog(), /^DIKTE basla \S+$/m, 'yardımcıya dil gitmedi');
+      // 2) Esc: iptal, kutu eski hâline döner, yardımcı öldürülür
+      await page.fill(IN, 'Eski taslak');
+      await page.click(MIC);
+      await said(4);
+      await page.press(IN, 'Escape');
+      await page.waitForSelector(MIC + ':not(.on)', { timeout: 5000 });
+      assert.equal(await page.inputValue(IN), 'Eski taslak', 'Esc kutuyu geri koymadı');
+      await waitUntil(() => /^DIKTE iptal bayt=\d+$/m.test(dikteLog()), 5000, 'Esc yardımcıyı durdurmadı');
+      // 3) Enter: bitir ve gönder (konuşarak mesaj); ⌘⇧Space (menü) başlatır
+      await page.fill(IN, '');
+      await page.focus(IN);
+      await app.evaluate(({ Menu }) => Menu.getApplicationMenu().items.flatMap((i) => i.submenu?.items || []).find((i) => i.label === 'Sesli dikte başlat / bitir').click());
+      await page.waitForSelector(MIC + '.on', { timeout: 10000 });
+      await said(4);
+      await page.press(IN, 'Enter');
+      await waitUntil(() => /^IN .*"kısa yanıt dikte ile/m.test(fakeLog()), 10000, 'Enter dikteyi göndermedi');
+      await page.waitForFunction((sel) => document.querySelector(sel)?.textContent.includes('Tamam: kısa yanıt dikte ile'), P + '.chat-host.active .chat-list', { timeout: 15000 });
+      await page.waitForSelector(P + '.chat-host.active:not([data-status="busy"])', { timeout: 15000 });
+      assert.equal(await page.inputValue(IN), '', 'gönderilen dikte kutuda kaldı');
+      // 4) Desteklenmeyen dil: hata bildirilir, kutu eski hâlinde
+      await page.evaluate(() => window.panel.saveConfig({ dictationLocale: 'xx' }));
+      await page.fill(IN, 'Taslak');
+      await page.click(MIC);
+      await page.waitForFunction(() => !document.querySelector('#toast').hidden && document.querySelector('#toast').textContent.includes('desteklenmiyor'), null, { timeout: 10000 });
+      await page.waitForSelector(MIC + ':not(.on)', { timeout: 5000 });
+      assert.equal(await page.inputValue(IN), 'Taslak');
+      await page.evaluate(() => window.panel.saveConfig({ dictationLocale: '' }));
+      await page.fill(IN, '');
+    }
+
     step('Skill\'ler: sohbetin yazma alanındaki menü /ad yazar; kapatılan skill açık oturumda commands_changed ile "/" önerilerinden düşer');
     await page.fill(P + '.composer-input', 'şu ekranı düzelt');
     await page.click(P + '.composer .skills-btn');
@@ -849,7 +931,7 @@ async function waitUntil(fn, ms, msg) {
     await page.waitForFunction(() => !document.querySelector('.acct-pane.active .chat-host[data-status="busy"]'), null, { timeout: 10000 });
     // Ayar "İzin ver": Claude Code kendisi sıkıştırır (mesaj UserPromptSubmit'ten geçer, sonra PreCompact auto, sınır, PostCompact, SessionStart compact)
     // Ayarlar penceresi (eski adı "Hesap ayarları"): solda dört sekme, bir anda tek bölme; ilk açılışta Hesaplar
-    assert.equal((await page.innerText('#settingsBtn')).replace(/\s+/g, ' ').trim(), 'Ayarlar ⌘,');
+    assert.equal(await page.getAttribute('#settingsBtn', 'title'), 'Ayarlar (⌘,)');
     assert.ok(await app.evaluate(({ Menu }) => Menu.getApplicationMenu().items.flatMap((i) => i.submenu?.items || []).some((i) => i.label === 'Ayarlar…')), 'menüde "Ayarlar…" yok');
     await page.click('#settingsBtn');
     const setPanes = () => page.$eval('#modal', (m) => ({
@@ -1683,9 +1765,12 @@ async function waitUntil(fn, ms, msg) {
     await page.fill(C + '.composer-input', 'yavaş düşün');
     await page.press(C + '.composer-input', 'Enter');
     await page.waitForSelector(BUSY);
+    // Kenar çubuğunda bu sohbetin satırı seçili ve "çalışıyor" noktalı; tur bitince nokta "açık"a döner
+    await page.waitForSelector('#sbList .sb-item.on[data-state="busy"] .sb-dot', { timeout: 3000 });
     await page.click(C + '.stop-btn');
     await waitUntil(() => /INTERRUPT arka=2 surdu/.test(fakeLog().slice(bgMark)), 10000, 'Durdur arka plandaki görevlere dokunmamalı');
     await page.waitForFunction(() => !document.querySelector('.acct-pane.active .chat-host.active[data-status="busy"]'), null, { timeout: 10000 });
+    await page.waitForSelector('#sbList .sb-item.on[data-state="open"]', { timeout: 3000 });
     assert.equal(await page.textContent(TB + ' .tb-count'), '2 görev arka planda');
     // Tek görevi durdur: alt ajan durur, Claude Code kendiliğinden tur açar; komut sürer
     await page.click(TB + ' .tb-row[data-type="local_agent"] .tb-stop');
@@ -2347,6 +2432,23 @@ async function waitUntil(fn, ms, msg) {
     assert.ok(cutBody.startsWith('Uzun yanıt başı. ') && cutBody.length === 1500, 'bildirim 1.500 karakterde kesilmedi: ' + cutBody.length);
     await page.waitForTimeout(500);
     assert.equal([...fakeLog().slice(ssMark).matchAll(/SESSEVENT/g)].length, 2, 'sınırdan sonra bildirim iletildi');
+    // Otomatik kipte sıradaki alt ajan raporları (olcum/rapor-kuyrugu.mjs): asıl turun result'ından sonra boş bir result (num_turns 0)
+    // ve init'le açılan raporların turu gelir. Boş result tur sayılmaz (başa önceki rapor ikinci kez gitmez), raporların turu meşguldür.
+    await page.evaluate(() => { const t = window.__sohbet; for (const { card } of t.pendingEvents) card.__status.textContent = 'atlandı'; t.pendingEvents = []; t.autoTurns = 0; });
+    const rqNotes = await page.locator(C + '.session-note').count();
+    const rqMark = fakeLog().length;
+    await page.evaluate((id) => SESSION_QUERIES.send({ childId: id, text: 'alt görev: sıradaki ajanlar' }), childId);
+    await waitUntil(() => /^RAPORKUYRUGU/m.test(fakeLog().slice(rqMark)), 10000, 'sahte CLI raporların turuna geçmedi');
+    assert.equal(await page.evaluate((id) => chatsById.get(id).host.dataset.status, childId), 'busy', 'raporların turu meşgul görünmüyor (arayüz)');
+    // Ana süreçte sohbete özgü meşgul denetimi: geri sarma çalışırken reddedilir (başlatan sohbet o an meşgul olabilir, uyanık tutma sayısı ayırt etmez)
+    assert.match((await page.evaluate((id) => window.panel.chatRewindPreview(id, 'x'), childId)).error || '', /Claude çalışırken/, 'raporların turu meşgul sayılmıyor (ana süreç)');
+    await page.waitForFunction((id) => chatsById.get(id).list.textContent.includes('Raporlar alındı (2)') && chatsById.get(id).host.dataset.status !== 'busy', childId, { timeout: 10000 });
+    await page.waitForFunction(() => !document.querySelector('.acct-pane.active .chat-host.active[data-status="busy"]'), null, { timeout: 15000 });
+    await page.waitForTimeout(300);
+    const rqTexts = await page.$$eval(C + '.session-note', (o, n) => o.slice(n).map((x) => x.textContent), rqNotes);
+    assert.equal(rqTexts.length, 2, 'boş result ikinci bir rapor bildirimi doğurdu: ' + JSON.stringify(rqTexts));
+    assert.ok(rqTexts[0].includes('Ajanlar çalışıyor') && rqTexts[1].includes('Raporlar alındı (2)'), 'bildirimler yanlış: ' + JSON.stringify(rqTexts));
+    assert.equal([...fakeLog().slice(rqMark).matchAll(/^SESSEVENT \d+ .*Ajanlar çalışıyor/gm)].length, 1, 'aynı rapor başa iki kez iletildi');
     // Yan oturumdan başlatan sohbete dönüş
     await page.evaluate((id) => activateTab('max', chatsById.get(id)), childId);
     // Arka planda açılıp ilk mesajı gizliyken giden yan oturumun yazma alanı kapanmamış olmalı
@@ -2710,6 +2812,27 @@ async function waitUntil(fn, ms, msg) {
     assert.ok(['Kes', 'Kopyala', 'Yapıştır', 'Tümünü seç'].every((l) => editItems.some((x) => x.replace(/^-/, '') === l)), 'yazma kutusunda düzenleme menüsü yok: ' + editItems);
     await page.fill(C + '.composer-input', '');
 
+    step('Sağ tık: yanıttaki satır içi kodda var olan yol "Finder\'da göster" ve "Yolu kopyala" verir (mutlak, göreli + :satır); olmayan yol vermez');
+    const chatCwd = await page.evaluate(() => document.querySelector('.acct-pane.active .chat-host.active').__tab.cwd);
+    const yolDosya = path.join(chatCwd, 'yol-deneme.txt');
+    fs.writeFileSync(yolDosya, 'deneme\n');
+    const yolKod = (t) => C + `.msg-assistant:has-text("Devam etmek için") code:text-is("${t}")`;
+    const absItems = await ctxMenu(yolKod(await page.$eval(C + '.msg-assistant:has-text("Devam etmek için") p:has-text("Yollar") code', (c) => c.textContent)));
+    assert.deepEqual(absItems.slice(0, 2), ["Finder'da göster", 'Yolu kopyala'], 'mutlak yolda Finder öğesi yok: ' + absItems);
+    fs.rmSync(OPEN_LOG, { force: true });
+    await ctxClick("Finder'da göster");
+    await waitUntil(() => openLog().some((l) => l.how === 'reveal' && fs.realpathSync(l.args[0]) === fs.realpathSync(chatCwd)),
+      3000, 'Finder\'da göster sohbetin klasörünü açmadı: ' + JSON.stringify(openLog()));
+    const relItems = await ctxMenu(yolKod('yol-deneme.txt:12'));
+    assert.equal(relItems[0], "Finder'da göster", 'göreli yolda Finder öğesi yok: ' + relItems);
+    await ctxClick('Yolu kopyala');
+    assert.equal(await app.evaluate(({ clipboard }) => clipboard.readText()), yolDosya, 'göreli yol sohbetin klasörüne göre çözülmedi');
+    const yokItems = await ctxMenu(yolKod('olmayan-dosya.txt'));
+    assert.ok(!yokItems.includes("Finder'da göster"), 'olmayan dosyada Finder öğesi çıktı: ' + yokItems);
+    const duzItems = await ctxMenu(C + '.msg-assistant:has-text("Devam etmek için") li');
+    assert.ok(!duzItems.includes("Finder'da göster"), 'kod olmayan yerde Finder öğesi çıktı: ' + duzItems);
+    fs.rmSync(yolDosya, { force: true });
+
     step('Sohbet: "+" ile dosya ve fotoğraf eklenir (görsel bloğu, metin içeriği, PDF yolu); bırakılan büyük fotoğraf küçültülür');
     const ATT = C + '.composer-attach > *';
     const attCount = (n) => page.waitForFunction(([s, n]) => document.querySelectorAll(s).length === n, [ATT, n], { timeout: 10000 });
@@ -2919,7 +3042,9 @@ async function waitUntil(fn, ms, msg) {
     await page.waitForFunction(() => document.querySelectorAll('.art-card').length === 1);
     const stored = JSON.parse(fs.readFileSync(path.join(USER_DATA, 'artifacts', 'index.json'), 'utf8')).items;
     assert.deepEqual(stored.map((a) => [a.title, a.versions.length, a.starred]), [['Rapor taslağı', 2, true]]);
-    await page.click('.acct:has-text("Max")');
+    await page.click('#acctSwitch'); // Artifacts sayfasından hesaba dönüş
+    await page.click('.acct-menu .acct-opt[data-id="max"]');
+    await page.waitForFunction(() => document.body.dataset.page === 'account');
 
     step('Geçmiş: eski oturumu yükle ve devam et');
     await page.click(P + '.tab-add');
@@ -2931,6 +3056,30 @@ async function waitUntil(fn, ms, msg) {
     await page.waitForTimeout(800);
     assert.match(fakeLog(), new RegExp('--resume=' + SESSION));
     await page.screenshot({ path: path.join(OUT, '5-gecmis.png') });
+
+    step('Kenar çubuğu: açık oturum seçili, geri/ileri, kapanan oturum listeden "Devam et" ile açılır');
+    await page.waitForSelector(SBI + '.on[data-state]', { timeout: 3000 });
+    await page.waitForFunction(() => !document.querySelector('#navBack').disabled);
+    await page.click('#navBack'); // önceki konum: yeni sohbet ekranı ("+")
+    await page.waitForFunction(() => state.activeTab.max === null && document.querySelector('#navNew.on'), null, { timeout: 3000 });
+    await waitUntil(async () => (await page.locator(SBI + '.on').count()) === 0, 3000, 'geri gidince oturum hâlâ seçili');
+    assert.ok(!(await page.isDisabled('#navFwd')), 'geri gidince ileri düğmesi etkin değil');
+    await page.click('#navFwd');
+    await page.waitForFunction((sid) => state.activeTab.max?.sessionId === sid, SESSION, { timeout: 3000 });
+    const sbResumes = () => fakeLog().split('\n').filter((l) => l.startsWith('ARGS ') && l.includes(`"--resume=${SESSION}"`)).length;
+    const sbBefore = sbResumes();
+    await page.evaluate(() => closeTab(state.activeTab.max, true));
+    await page.waitForSelector(SBI + ':not([data-state])', { timeout: 3000 });
+    // Sekmesi kapanınca kaydın zamanına döner; açık sohbetler çoksa ilk beşte olmayabilir
+    if (!(await page.locator('#sbList .sb-recent ' + SBI).count())) await page.click('#sbList .sb-recent > .sb-more');
+    await page.click('#sbList .sb-recent ' + SBI);
+    await page.waitForSelector(P + '.chat-host.active .chat-divider', { timeout: 20000 });
+    await waitUntil(() => sbResumes() === sbBefore + 1, 5000, 'kenar çubuğundan açılan oturum --resume ile başlamadı');
+    await page.waitForSelector(SBI + '.on', { timeout: 3000 });
+    // Açık oturuma yeniden tıklamak yeni süreç açmaz, sekmesine geçer
+    await page.click('#sbList .sb-recent ' + SBI);
+    await page.waitForTimeout(500);
+    assert.equal(sbResumes(), sbBefore + 1, 'açık oturuma tıklayınca yeniden açıldı');
 
     step('Aynı oturum iki sekmede açılmaz: başka hesapta (Pro) ya da "Devam et"le yeniden açma denemesi açık sekmeye geçer; ana süreç de reddeder');
     const openChats = () => page.evaluate(() => Object.fromEntries(Object.entries(state.tabs).map(([a, l]) => [a, l.filter((t) => t.kind === 'chat' && !t.exited).map((t) => t.sessionId)])));
@@ -3123,8 +3272,8 @@ async function waitUntil(fn, ms, msg) {
     // Ahtapot olmayan sohbetler (önceki adımların hepsi) kayıt bırakmadı; hafıza dizini (hafiza.db, P3.1) aynı klasörde
     assert.deepEqual(fs.readdirSync(OCTO_ROOT).filter((n) => !/^hafiza\.db(-wal|-shm)?$/.test(n)), [octoTabs.id]);
     // Kenar çubuğu: ahtapot, kol sayısı, açık kollar
-    await page.waitForFunction(() => document.querySelectorAll('.acct.active .octo-arm[data-live]').length === 2, null, { timeout: 5000 });
-    assert.deepEqual(await page.$$eval('.acct.active .octo-row', (o) => o.map((x) => [x.querySelector('.octo-name').textContent, x.querySelector('.octo-count').textContent])), [['Imladris', '2']]);
+    await page.waitForFunction(() => document.querySelectorAll('#sbList .octo-arm[data-live]').length === 2, null, { timeout: 5000 });
+    assert.deepEqual(await page.$$eval('#sbList .octo-row', (o) => o.map((x) => [x.querySelector('.octo-name').textContent, x.querySelector('.octo-count').textContent])), [['Imladris', '2']]);
     // Aynı klasörde ikinci ahtapot açılmaz
     await page.click(P + '.tab-add');
     await waitUntil(async () => (await octoHint()) === 'Octopus bu klasörün ahtapotu var', 15000, 'ahtapotu olan klasörde anahtar kapanmadı: ' + (await octoHint()));
@@ -3135,9 +3284,9 @@ async function waitUntil(fn, ms, msg) {
     assert.equal(readOcto().arms[0].state, 'reported');
     assert.deepEqual([readOcto().arms[0].closed, readOcto().arms[1].closed], [undefined, true], 'kapanan kol kayıtta "closed" olmadı');
     // Kapanan kol kenar çubuğundan da kalkar; sayı açık kolları sayar
-    await waitUntil(async () => JSON.stringify(await page.$$eval('.acct.active .octo-arm', (o) => o.map((x) => x.dataset.state))) === '["reported"]', 5000,
-      'kapanan kol kenar çubuğunda kaldı: ' + JSON.stringify(await page.$$eval('.acct.active .octo-arm', (o) => o.map((x) => x.dataset.state))));
-    assert.equal(await page.textContent('.acct.active .octo-row .octo-count'), '1');
+    await waitUntil(async () => JSON.stringify(await page.$$eval('#sbList .octo-arm', (o) => o.map((x) => x.dataset.state))) === '["reported"]', 5000,
+      'kapanan kol kenar çubuğunda kaldı: ' + JSON.stringify(await page.$$eval('#sbList .octo-arm', (o) => o.map((x) => x.dataset.state))));
+    assert.equal(await page.textContent('#sbList .octo-row .octo-count'), '1');
     await page.screenshot({ path: path.join(OUT, '7b-octopus.png') });
 
     step('Octopus: kol izin beklerken kayıtta "waiting" ve başta "seni bekliyor" kartı (Claude\'a iletilmez); görev listesi kayıtta');
@@ -3153,8 +3302,8 @@ async function waitUntil(fn, ms, msg) {
     await page.waitForSelector(waitNote, { timeout: 5000 });
     assert.match(await page.textContent(waitNote + ' .sn-head'), /Kol A\s*seni bekliyor/);
     assert.match(await page.textContent(waitNote + ' .sn-text'), /İzin: Bash · pnpm test/);
-    await page.waitForSelector('.acct.active .octo-arm[data-state="waiting"]', { timeout: 5000 });
-    assert.equal(await page.textContent('.acct.active .octo-arm[data-state="waiting"] .octo-arm-state'), 'seni bekliyor');
+    await page.waitForSelector('#sbList .octo-arm[data-state="waiting"]', { timeout: 5000 });
+    assert.equal(await page.textContent('#sbList .octo-arm[data-state="waiting"] .octo-arm-state'), 'seni bekliyor');
     await page.screenshot({ path: path.join(OUT, '7e-octopus-seni-bekliyor.png') });
     // Kolun kartı yanıtlanınca kol çalışır, tur bitince yeniden "rapor verdi"; başa giden bildirim yalnız tur sonu
     await page.evaluate((id) => activateTab('max', chatsById.get(id)), armA);
@@ -3181,12 +3330,12 @@ async function waitUntil(fn, ms, msg) {
     await page.press(C + '.composer-input', 'Enter');
     await waitUntil(() => readOcto().arms[0].state === 'done' && readOcto().arms[0].endedAt, 10000, 'done çağrısından sonra kol "bitti" olmadı');
     assert.match(fakeLog().slice(octoMark), /OCTOMCP done "Yan oturum \d+ \(\\"Kol A\\"\) bitti olarak işaretlendi; ahtapotta kolu \\"bitti\\"/);
-    await page.waitForSelector('.acct.active .octo-arm[data-state="done"]', { timeout: 5000 });
+    await page.waitForSelector('#sbList .octo-arm[data-state="done"]', { timeout: 5000 });
     await page.evaluate((id) => closeTab(chatsById.get(id), true), armA);
     await page.waitForTimeout(500);
     assert.equal(readOcto().arms[0].state, 'done', 'bitmiş kolun sekmesi kapanınca kol kesildi');
     assert.equal(readOcto().arms[0].closed, true, 'bitmiş kolun sekmesi kapanınca kayıtta "closed" olmadı');
-    await waitUntil(async () => (await page.locator('.acct.active .octo-arm').count()) === 0, 5000, 'sekmesi kapanan bitmiş kol kenar çubuğunda kaldı');
+    await waitUntil(async () => (await page.locator('#sbList .octo-arm').count()) === 0, 5000, 'sekmesi kapanan bitmiş kol kenar çubuğunda kaldı');
     await headIdle();
     // Sınır: A bitti, B kesildi; sekiz kol kartla açılır, dokuzuncusu kartsız reddedilir
     const nineMark = fakeLog().length;
@@ -3257,11 +3406,18 @@ async function waitUntil(fn, ms, msg) {
     assert.deepEqual(topOverflow, [], 'üst çubuk düğmeleri sohbet sütunundan taşıyor (px)');
     // Çok dar sütunda (~310 px) tek satır sığmaz: çubuk kutunun içinde iki satıra bölünür, hiçbir şey taşmaz
     assert.deepEqual(await composerBar(), { missing: [], rows: 2, overflow: [] }, 'dar sütunda yazma kutusunun çubuğu (kutunun içinde iki satır)');
+    // Dar sütunda boş kutuda gönderin yerinde mikrofon; yazı varken gönder (ikisi birden sığmaz)
+    const micSend = () => page.$eval(HOST + '.composer-bar', (b) => [!!b.querySelector('.dict-btn').offsetParent, !!b.querySelector('.send-btn').offsetParent]);
+    assert.deepEqual(await micSend(), [true, false], 'dar sütunda boş kutu: mikrofon görünmeli, gönder gizli');
+    await page.fill(HOST + '.composer-input', 'yazı');
+    assert.deepEqual(await micSend(), [false, true], 'dar sütunda yazılı kutu: gönder görünmeli, mikrofon gizli');
+    assert.deepEqual(await composerBar(), { missing: [], rows: 2, overflow: [] }, 'dar sütunda yazılıyken yazma kutusunun çubuğu');
+    await page.fill(HOST + '.composer-input', '');
     await page.screenshot({ path: path.join(OUT, '7h-octopus-bolme-dar.png') });
     await assertCloseVisible(C + '.chat-octo', 'Ahtapot bölmesi');
     // Nokta rengi durumu gösterir (bitti yeşil, kesilen içi boş, rapor verdi açık). Kapanan kollar kenar çubuğunda yok, "Diğer kollar"da aynı satırla
     const dotOf = (sel) => page.$eval(sel + ' .octo-dot', (x) => getComputedStyle(x).backgroundColor);
-    assert.deepEqual([await dotOf(OC + '.oc-more-arm[data-id="kol-1"]'), await dotOf(OC + '.oc-more-arm[data-id="kol-2"]'), await dotOf('.acct.active .octo-arm[data-state="reported"]')],
+    assert.deepEqual([await dotOf(OC + '.oc-more-arm[data-id="kol-1"]'), await dotOf(OC + '.oc-more-arm[data-id="kol-2"]'), await dotOf('#sbList .octo-arm[data-state="reported"]')],
       ['rgb(143, 191, 127)', 'rgba(0, 0, 0, 0)', 'rgb(212, 205, 189)'], 'durum noktaları');
     // Kola tıklayınca kolun sekmesi etkin olur
     const kol5 = await page.evaluate((sid) => state.tabs.max.find((t) => t.sessionId === sid)?.chatId, octoNow.arms[6].sessionId);
@@ -3476,7 +3632,7 @@ async function waitUntil(fn, ms, msg) {
     assert.deepEqual([adopted.project.key, adopted.head.sessionId, adopted.head.bodies.map((b) => b.reason), adopted.arms], [PROJECT, SESSION, ['adopted'], []]);
     const newStat = fs.statSync(oldSession);
     assert.deepEqual([newStat.size, newStat.mtimeMs], [oldStat.size, oldStat.mtimeMs], 'beyin yapılan sohbetin oturum dosyası değişti');
-    await page.waitForFunction(() => [...document.querySelectorAll('.acct.active .octo-row .octo-name')].map((x) => x.textContent).join() === 'WFC,Imladris', null, { timeout: 5000 });
+    await page.waitForFunction(() => [...document.querySelectorAll('#sbList .octo-row .octo-name')].map((x) => x.textContent).join() === 'WFC,Imladris', null, { timeout: 5000 });
     // Artık baş: menü bunu gösterir, aynı projede ikinci kez beyin yapılamaz
     await page.click(C + '.chat-more');
     assert.equal(await page.locator('.pop-menu .pop-item.checked:has-text("Bu sohbet projenin beyni")').count(), 1);
@@ -3586,7 +3742,7 @@ async function waitUntil(fn, ms, msg) {
     step('Hafıza: başın hatirla / hatirla_oku araçları (izinsiz), sistem istemindeki talimat, "Hafızada ara" penceresi');
     assert.doesNotMatch(fakeLog().split('\n').find((l) => l.startsWith('APPEND ')) || '', /hatirla|projenin beyni/, 'baş olmayan sohbete hafıza talimatı gitti');
     const memMark = fakeLog().length;
-    await page.click('.acct.active .octo-row:has-text("WFC")');
+    await page.click('#sbList .octo-row:has-text("WFC")');
     await page.waitForFunction((oc) => state.activeTab.max?.chatId && state.activeTab.max.octopusId === oc, adoptedId, { timeout: 15000 });
     await page.fill(C + '.composer-input', 'hafızana bak: witcher');
     await page.press(C + '.composer-input', 'Enter');
@@ -3632,7 +3788,7 @@ async function waitUntil(fn, ms, msg) {
     const dfRaw = () => fs.readFileSync(DEFTER, 'utf8');
     const dfEvents = () => dfRaw().trim().split('\n').map((l) => JSON.parse(l));
     const dfMark = fakeLog().length;
-    await page.click('.acct.active .octo-row:has-text("WFC")');
+    await page.click('#sbList .octo-row:has-text("WFC")');
     await page.waitForFunction((oc) => state.activeTab.max?.chatId && state.activeTab.max.octopusId === oc, adoptedId, { timeout: 15000 });
     await page.fill(C + '.composer-input', 'deftere yaz: witcher reddedildi');
     await page.press(C + '.composer-input', 'Enter');
@@ -3738,7 +3894,7 @@ async function waitUntil(fn, ms, msg) {
       await page.waitForFunction((d) => document.querySelector('.acct-pane.active .chat-host.active .chat-list')?.textContent.includes(d)
         && !document.querySelector('.acct-pane.active .chat-host[data-status="busy"]'), done, { timeout: 15000 });
     };
-    await page.click('.acct.active .octo-row:has-text("WFC")');
+    await page.click('#sbList .octo-row:has-text("WFC")');
     await page.waitForFunction((oc) => state.activeTab.max?.chatId && state.activeTab.max.octopusId === oc, adoptedId, { timeout: 15000 });
     // 30 uzun karar: özet 9.000 karakteri aşar, ret ve sabit satır yine önde kalmalı
     for (let i = 1; i <= 30; i++) await page.evaluate(([oc, i]) => window.panel.defterApply(oc, 'add', { type: 'karar', text: `Uzun karar ${i}: ` + 'ayrıntı '.repeat(70) }), [adoptedId, i]);
@@ -3861,7 +4017,7 @@ async function waitUntil(fn, ms, msg) {
     const danisStat = () => [DANIS_FILE, ARM_FILE, ARCH].map((f) => { const st = fs.statSync(f); return [st.size, st.mtimeMs]; });
     const statBefore = danisStat();
     const DANIS_REG = path.join(OCTO_ROOT, 'danis.json');
-    await page.click('.acct.active .octo-row:has-text("WFC")');
+    await page.click('#sbList .octo-row:has-text("WFC")');
     await page.waitForFunction((oc) => state.activeTab.max?.chatId && state.activeTab.max.octopusId === oc, adoptedId, { timeout: 15000 });
     const p61 = fakeLog().length;
     await page.fill(C + '.composer-input', 'geçmişe danış ' + JSON.stringify([
@@ -3942,7 +4098,7 @@ async function waitUntil(fn, ms, msg) {
     const exams = () => (fs.existsSync(SINAV_LOG) ? fs.readFileSync(SINAV_LOG, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).slice(examsBefore) : []);
     const sinavLines = (from) => fakeLog().slice(from).split('\n').filter((l) => l.startsWith('SINAV '));
     const headStat = () => { const st = fs.statSync(HEAD_FILE); return [st.size, st.mtimeMs]; };
-    await page.click('.acct.active .octo-row:has-text("WFC")');
+    await page.click('#sbList .octo-row:has-text("WFC")');
     await page.waitForFunction((oc) => state.activeTab.max?.chatId && state.activeTab.max.octopusId === oc, adoptedId, { timeout: 15000 });
     await headSend('alt görev: sınavdan önce', 'Alt görev bitti: alt görev: sınavdan önce');
     const headBefore = headStat(), dirBefore72 = fs.readdirSync(projDir).sort();
@@ -4155,9 +4311,9 @@ async function waitUntil(fn, ms, msg) {
     await page.evaluate(() => { for (const t of state.tabs.max.filter((x) => x.cwd.endsWith('/WFC'))) closeTab(t, true); });
 
     step('Web görünümü: hesaba özel oturum bölmesi');
-    await page.click('.acct.active .acct-view >> text=Web');
+    await page.click('#modeSwitch [data-view="chat"]');
     await page.waitForSelector(P + '.chat-pane webview');
-    assert.equal((await page.textContent('.acct.active .acct-view.on')).trim(), 'Web');
+    assert.ok(await page.locator('#modeSwitch [data-view="chat"].on').count(), 'Web anahtarı seçili görünmüyor');
     await page.screenshot({ path: path.join(OUT, '9-web.png') });
     assert.equal(await page.getAttribute(P + '.chat-pane webview', 'partition'), 'persist:chat-max');
 
@@ -4186,25 +4342,25 @@ async function waitUntil(fn, ms, msg) {
     const page2 = await app2.firstWindow();
     page2.on('pageerror', (e) => errors.push('pageerror (2): ' + e.message));
     page2.on('console', (m) => { if (m.type() === 'error') errors.push('console (2): ' + m.text()); });
-    await page2.waitForSelector('.acct.active .octo-row', { timeout: 15000 });
+    await page2.waitForSelector('#sbList .octo-row', { timeout: 15000 });
     assert.deepEqual([fs.existsSync(staleFork), fs.existsSync(staleFork.slice(0, -6)), fs.existsSync(decoy), fs.existsSync(path.join(OCTO_ROOT, 'danis.json'))],
       [false, false, true, false], 'çökmeden kalan danışma dalı açılışta temizlenmedi (ya da projects dışı yol silindi)');
     fs.unlinkSync(decoy);
     assert.deepEqual(readOcto(), octoBefore, 'kapanırken kayıt değişti (kollar kesildi sayılmamalı)');
     // Kapanan kollar (hepsi) kenar çubuğunda yok, sayı da yok; kayıtta duruyorlar (title)
-    assert.deepEqual(await page2.$$eval('.acct.active .octo-row', (o) => o.map((x) => [x.querySelector('.octo-name').textContent, x.querySelector('.octo-count')?.textContent ?? null])), [['WFC', null], ['Imladris', null]]);
-    assert.equal(await page2.locator('.acct.active .octo-arm').count(), 0, 'kapanan kollar kenar çubuğunda');
-    assert.match(await page2.getAttribute('.acct.active .octo-row:has-text("Imladris")', 'title'), /14 kol \(14 kapandı;/);
+    assert.deepEqual(await page2.$$eval('#sbList .octo-row', (o) => o.map((x) => [x.querySelector('.octo-name').textContent, x.querySelector('.octo-count')?.textContent ?? null])), [['WFC', null], ['Imladris', null]]);
+    assert.equal(await page2.locator('#sbList .octo-arm').count(), 0, 'kapanan kollar kenar çubuğunda');
+    assert.match(await page2.getAttribute('#sbList .octo-row:has-text("Imladris")', 'title'), /14 kol \(14 kapandı;/);
     assert.equal(await page2.evaluate(() => state.tabs.max.length), 0, 'baş ya da kollar kendiliğinden açıldı');
     await page2.screenshot({ path: path.join(OUT, '7c-octopus-yeniden-acilis.png') });
     await page2.locator('#sidebar').screenshot({ path: path.join(OUT, '7d-octopus-kenar.png') }).catch(() => {});
     const resumeMark = fakeLog().length;
-    await page2.click('.acct.active .octo-row:has-text("Imladris")');
+    await page2.click('#sbList .octo-row:has-text("Imladris")');
     await page2.waitForFunction(() => state.activeTab.max?.chatId, null, { timeout: 15000 });
     assert.equal(await page2.evaluate(() => state.activeTab.max.octopusId), octoBefore.id, 'açılan sohbet ahtapotun başı değil');
     await waitUntil(() => fakeLog().slice(resumeMark).includes('--resume=' + octoBefore.head.sessionId), 10000, 'baş kendi oturumuyla açılmadı');
     assert.equal(await page2.evaluate(() => state.tabs.max.length), 1, 'kollar da açıldı');
-    await page2.waitForSelector('.acct.active .octo-row.on:has-text("Imladris") .octo-live', { timeout: 5000 });
+    await page2.waitForSelector('#sbList .octo-row.on:has-text("Imladris") .octo-live', { timeout: 5000 });
     assert.deepEqual(readOcto().head, octoBefore.head, 'devam edilen baş kayıtta yeni beden açtı');
     // Hafıza dizini diskte kalır: yeniden açılışta arama aynı sonucu verir
     // Yeniden doğan bedenin kaydı (devir notu: defterde "Witcher 3") sayılmaz (P7.3)
@@ -4247,7 +4403,7 @@ async function waitUntil(fn, ms, msg) {
     assert.deepEqual(await page2.evaluate(() => state.tabs.max.map((t) => t.sessionId)).then((l) => [l.includes(kolASid), l.includes(kolBSid)]), [true, false], 'kapatılan kolun sekmesi kapanmadı');
     // Baş kapanıp kenar çubuğundan yeniden açılır (yeni sohbet kimliği); Kol A'nın sekmesi açık kalır
     await page2.evaluate((id) => closeTab(chatsById.get(id), true), head2a);
-    await page2.click('.acct.active .octo-row:has-text("Imladris")');
+    await page2.click('#sbList .octo-row:has-text("Imladris")');
     await page2.waitForFunction(([old, oc]) => state.activeTab.max?.chatId && state.activeTab.max.chatId !== old && state.activeTab.max.octopusId === oc, [head2a, octoBefore.id], { timeout: 15000 });
     const head2b = await headOf2();
     // Panel kapanırken yazılmayan eski durum: sekmesi kapalı ama kayıtta "rapor verdi" olan iki kol (Kol 2 = kol-4, Kol 3 = kol-5)
@@ -4257,7 +4413,7 @@ async function waitUntil(fn, ms, msg) {
       o.setArm(oc, 'kol-3', { state: 'done', closed: undefined });
       for (const id of ['kol-4', 'kol-5']) o.setArm(oc, id, { state: 'reported', closed: undefined });
     }, octoBefore.id);
-    const SIDE = `.acct.active .octo[data-id="${octoBefore.id}"] `;
+    const SIDE = `#sbList .octo[data-id="${octoBefore.id}"] `;
     const sideArms = () => page2.$$eval(SIDE + '.octo-arm', (o) => o.map((x) => [x.querySelector('.octo-arm-title').textContent, x.dataset.state, 'live' in x.dataset]));
     await waitUntil(async () => (await sideArms()).length === 4, 5000, 'eski kayıttaki kollar kenar çubuğunda yok: ' + JSON.stringify(await sideArms()));
     assert.deepEqual(await sideArms(), [['Kol 1', 'done', false], ['Kol 2', 'reported', false], ['Kol 3', 'reported', false], ['Kol A', 'reported', true]]);
@@ -4318,7 +4474,7 @@ async function waitUntil(fn, ms, msg) {
     assert.deepEqual(await mainErrors(app2), [], 'ana süreç hataları (2)');
 
     step('Octopus: ahtapotu silmek. Kenar çubuğunda sağ tık "Ahtapotu sil"; onayla açık baş sekmesi kapanır, kayıt klasörü gider, oturum dosyaları kalır');
-    const ROW = `.acct.active .octo[data-id="${octoBefore.id}"] .octo-row`;
+    const ROW = `#sbList .octo[data-id="${octoBefore.id}"] .octo-row`;
     const octoMenuItems = () => page2.$$eval('.octo-menu .pop-item .pop-label > span', (o) => o.map((x) => x.textContent));
     const listTree = (d) => { try { return fs.readdirSync(d, { recursive: true }).sort(); } catch { return []; } };
     const projectsBefore = listTree(path.join(HOME, '.claude-max', 'projects'));
@@ -4340,7 +4496,7 @@ async function waitUntil(fn, ms, msg) {
     await page2.click('.octo-menu .pop-item:has-text("Ahtapotu sil")');
     await page2.click('.dlg .danger-btn');
     await waitUntil(() => !fs.existsSync(octoDir), 8000, 'ahtapotun klasörü silinmedi');
-    await page2.waitForSelector(`.acct.active .octo[data-id="${octoBefore.id}"]`, { state: 'detached', timeout: 5000 });
+    await page2.waitForSelector(`#sbList .octo[data-id="${octoBefore.id}"]`, { state: 'detached', timeout: 5000 });
     assert.deepEqual(await page2.evaluate(() => state.tabs.max.filter((t) => t.kind === 'chat').map((t) => t.octopusId || t.title)), [], 'başın sekmesi kapanmadı');
     assert.equal(await app2.evaluate((_e, id) => process.mainModule.require('./octopus.js').get(id), octoBefore.id), null, 'kayıt bellekte kaldı');
     // Claude Code'un kayıt klasörüne dokunulmaz (İ1)
@@ -4396,7 +4552,8 @@ async function waitUntil(fn, ms, msg) {
     await app3.evaluate(({ dialog }, dirs) => { const q = [...dirs]; dialog.showOpenDialog = async () => ({ canceled: !q.length, filePaths: q.length ? [q.shift()] : [] }); }, [BOS, KALE, BOS]);
     const cfg3 = () => JSON.parse(fs.readFileSync(path.join(USER_DATA3, 'config.json'), 'utf8'));
     await page3.waitForSelector('.wz .wz-card', { timeout: 15000 });
-    assert.deepEqual(await page3.$$eval('.acct .acct-name', (o) => o.map((x) => x.textContent)), ['Claude'], 'temiz kurulumda tek hesap olmalı');
+    assert.deepEqual(await page3.evaluate(() => accounts().map((a) => a.name)), ['Claude'], 'temiz kurulumda tek hesap olmalı');
+    assert.equal(await page3.textContent('#acctSwitch .acct-name'), 'Claude');
     await waitUntil(() => fs.existsSync(path.join(USER_DATA3, 'config.json')) && cfg3().welcome === 'pending', 5000, 'sihirbazın yarım durumu yazılmadı');
     assert.deepEqual(cfg3().accounts.map((a) => [a.id, a.configDir]), [['claude', '']], 'varsayılan hesap ~/.claude değil');
     assert.equal(fs.statSync(path.join(USER_DATA3, 'config.json')).mode & 0o777, 0o600, 'config.json yalnız kullanıcıya açık değil');
@@ -4464,7 +4621,7 @@ async function waitUntil(fn, ms, msg) {
     const r3 = kaleRec();
     assert.deepEqual([r3.accountId, r3.project.key, r3.project.name, r3.head.sessionId, r3.head.bodies.map((b) => b.reason), r3.arms, r3.settings],
       ['claude', KALE, 'Kale', NEW_S, ['adopted'], [], { maxArms: 8, memory: true, import: ['docs/kararlar/*.md'] }], 'alınan ahtapotun kaydı');
-    await page3.waitForSelector('.acct.active .octo-row:has-text("Kale")', { timeout: 5000 });
+    await page3.waitForSelector('#sbList .octo-row:has-text("Kale")', { timeout: 5000 });
     assert.equal(await page3.evaluate(() => state.tabs.claude.filter((t) => t.kind === 'chat').length), 0, 'alırken sohbet açıldı');
     assert.deepEqual({ kale: snap(KALE), proj: snap(kaleProj), claudeDir: fs.readdirSync(path.join(HOME3, '.claude')).sort() }, before3,
       'alma projeye ya da Claude Code klasörüne yazdı');

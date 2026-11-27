@@ -155,6 +155,16 @@ function wrapCodeBlock(pre) {
   return wrap;
 }
 
+// Sağ tık menüsü sorar (main.js → contextmenu.js): imlecin altındaki satır içi kodun metni ve sohbetin klasörü.
+// Yolu ana süreç çözer ve dosyanın varlığına bakar; kod bloğu (pre) yol sayılmaz.
+window.__panelPathAt = (x, y) => {
+  const el = document.elementFromPoint(x, y);
+  const host = el?.closest('.chat-host');
+  if (!host) return null;
+  const code = el.closest('code');
+  return { code: code && !code.closest('pre') ? code.textContent : null, cwd: host.__tab?.cwd || null };
+};
+
 function relPath(tab, p) {
   if (!p || typeof p !== 'string') return '';
   if (tab.cwd && p.startsWith(tab.cwd + '/')) return p.slice(tab.cwd.length + 1);
@@ -369,6 +379,7 @@ async function createChatTab(acctId, cwd, mode, resumeId, opts = {}) {
     modelChoice: opts.model ?? prefs.model ?? '', permissionMode: prefs.mode || '', envId: opts.envId ?? envOf(acctId)?.id ?? '',
     toolCards: new Map(), live: new Map(), attachments: [], slash: [], pendingPerms: new Map(), denials: new Map(), turnDenials: [],
     group: null, todos: [], started: false, parentId: opts.parentId || null, autoTurns: 0, pendingEvents: [], pr: null,
+    openedAt: Date.now(), // kenar çubuğunda sıra (renderer/sidebar.js); mesaj gidince touched
   };
 
   const env = environmentsList().find((e) => e.id === tab.envId) || null;
@@ -446,6 +457,7 @@ async function createChatTab(acctId, cwd, mode, resumeId, opts = {}) {
             tab.wtChip = h('span', { class: 'meta-folder meta-wt', hidden: true })),
           h('span', { class: 'spacer' }),
           tab.ctxRing = contextRing(tab), picker, usageButton(acctId),
+          dictationButton(input, () => submit(tab, true)), // sesli dikte (renderer/dikte.js)
           stopBtn, sendBtn))));
 
   // --- Yan panel
@@ -641,6 +653,8 @@ function setStatus(tab, kind, text) {
 }
 function setBusy(tab, busy) {
   tab.busy = busy;
+  if (busy) tab.touched = Date.now();
+  else sideSessionsSoon(tab.acctId); // tur bitti: kenar çubuğundaki başlık ve sıra kayıttan (renderer/sidebar.js)
   if (busy) clearSuggestion(tab); // renderer/istem.js
   if (busy) startActivity(tab); else stopActivity(tab); // renderer/activity.js
   tab.stopBtn.hidden = !busy;
@@ -661,6 +675,7 @@ function userBubble(tab, content, queued, uuid, draft) {
   const imgs = blocks.filter((b) => b.type === 'image');
   // Sistem tarafından eklenen içerikleri (komut çıktıları, hatırlatmalar) gizle
   if (!imgs.length && !files.length && !comments.length && /^\s*<(command-|local-command|system-reminder|bash-)/.test(text)) return null;
+  if (!tab.firstText && text.trim()) tab.firstText = text.trim().slice(0, 200); // kaydı listelenene kadar kenar çubuğundaki başlık
   markStarted(tab);
   endGroup(tab);
   queued = queued && !!uuid; // kimliksiz mesajın alındığı bilinmez (command_lifecycle kimliğe bağlı)
@@ -1054,7 +1069,7 @@ function renderHistoryMessage(tab, m) {
 function handleChatMsg(chatId, msg) {
   const tab = chatsById.get(chatId);
   if (!tab) return;
-  if (msg.session_id && msg.session_id !== tab.sessionId) { tab.sessionId = msg.session_id; updateSession(tab); }
+  if (msg.session_id && msg.session_id !== tab.sessionId) { tab.sessionId = msg.session_id; updateSession(tab); sidebarSoon(); }
 
   switch (msg.type) {
     case 'system':
@@ -1131,7 +1146,10 @@ function handleChatMsg(chatId, msg) {
 function handleSystem(tab, msg) {
   switch (msg.subtype) {
     case 'init': {
-      tab.slash = (msg.slash_commands || []).map((c) => '/' + c.replace(/^\//, ''));
+      // Boştayken gelen init: Claude Code turu kendiliğinden açtı (otomatik kipte sıradaki alt ajan raporları; running ve started
+      // gelmez). Ana süreç aradaki boş result'ı yutar (chat-main.js → orphanResult); tur gerçek result'la biter.
+      if (!tab.busy && tab.started) setBusy(tab, true);
+      tab.slash =(msg.slash_commands || []).map((c) => '/' + c.replace(/^\//, ''));
       loadChatCommands(tab); // açıklamalar (renderer/skills.js)
       if (msg.permissionMode) tab.permissionMode = msg.permissionMode;
       if (msg.effort) tab.effort = msg.effort;

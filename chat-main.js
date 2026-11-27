@@ -186,6 +186,13 @@ function shellSwallows(c, msg) {
   return false;
 }
 
+// Otomatik kipte sırada bekleyen alt ajan raporları (olcum/rapor-kuyrugu.mjs; gerçek CLI 2.1.310 ve 2.1.322'de ölçüldü, 0 token): ana tur
+// sürerken biten ajanların raporları tur bitince tek model çağrısıyla yanıtlanır. Akış: asıl result → completed → init → boş result
+// (success, num_turns 0, result "") → init → raporların turu → result → idle; arada session_state_changed ve command_lifecycle yok.
+// Boş result bir tur değildir: tur sonu işleri (kolun başa raporu, ölçüm, sınav, bekleyen c.turn) yinelenmesin diye yutulur.
+// c.inTurn: kullanıcının mesajı (started) ya da Claude'un mesajı turu açar; boş result ikisi de yokken gelir.
+const orphanResult = (c, msg) => msg.type === 'result' && !c.inTurn && msg.subtype === 'success' && !msg.is_error && !msg.num_turns && !msg.result;
+
 // ---------- Sohbetler ----------
 const chats = new Map(); // id -> { q, queue, pending, accountId, project, worktree, dir, parentId, getSessionId }
 let nextChatId = 1;
@@ -458,6 +465,12 @@ function setup({ getWindow, getAccount, getEnvironment, expandHome, artifacts, g
         const handle = (msg) => {
           if (msg.session_id && msg.session_id !== sessionId) { sessionId = msg.session_id; octopus.noteSession(id, sessionId); }
           if (shellSwallows(c, msg)) return;
+          if (orphanResult(c, msg)) return;
+          // Claude Code'un tur dışında açtığı tur (sıradaki raporlar): başında yalnız init gelir (running ve started yok); meşgul sayılır.
+          // Kullanıcının mesajında started init'ten önce gelir, kabuğun init'i yukarıda yutulur.
+          if (msg.type === 'system' && msg.subtype === 'init' && !c.inTurn && !busy.has(id)) { sessions.noteBusy(id); setBusy(id, true); }
+          // Güvenlik ağı: init'ten sonra tur gelmezse meşgul kalmasın (alınmamış mesaj varken değil: o tur başlayacak)
+          if (msg.type === 'system' && msg.subtype === 'session_state_changed' && msg.state === 'idle' && !c.inTurn && !c.queued.size && busy.has(id)) setBusy(id, false);
           // Zincirdeki son kayıt (Claude'un mesajı ya da araç sonucu; alt ajanınki sayılmaz): kayıttaki ebeveynle aynı kimlik (ölçüldü)
           if (msg.uuid && !msg.parent_tool_use_id && !msg.isReplay && (msg.type === 'assistant' || (msg.type === 'user' && Array.isArray(msg.message?.content)))) c.lastChain = msg.uuid;
           if (msg.type === 'assistant' && !msg.parent_tool_use_id) c.inTurn = true;
@@ -1135,6 +1148,8 @@ function setup({ getWindow, getAccount, getEnvironment, expandHome, artifacts, g
   // Geçmiş oturumlar: SDK ayar klasörünü süreç başına bir kez okuduğu için
   // her hesap için ayrı, kısa ömürlü bir yardımcı süreçte okuyoruz.
   ipcMain.handle('chat:sessions', (_e, accountId, cwd) => runHelper(accountId, { op: 'list', dir: expandHome(cwd) }));
+  // Kenar çubuğunun oturum listesi: hesabın bütün projelerindeki en yeni oturumlar (renderer/sidebar.js)
+  ipcMain.handle('chat:allSessions', (_e, accountId) => runHelper(accountId, { op: 'all' }));
   // Yeni sohbet ekranındaki "Octopus olarak başlat" için: klasörün ahtapotu ve geçmiş oturum sayısı (yalnız okunur).
   // Geçmişi olan klasörde anahtar kapalı gelir: var olan proje sormadan beyne çevrilmez (OCTOPUS-PLANI.md İ1, K8).
   ipcMain.handle('octopus:folder', async (_e, accountId, cwd) => {

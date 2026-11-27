@@ -13,9 +13,15 @@
 <body>
   <div id="app">
     <aside id="sidebar">
-      <!-- Pencere düğmelerinin satırı: sürüklenir, yanında uygulamanın adı -->
-      <div class="drag">
-        <span class="brand"><span class="brand-mark">✳</span>Claude <em>Panel</em></span>
+      <!-- Pencere düğmelerinin satırı: sürüklenir. Kenar çubuğu düğmesinin (#sidebarToggle) sağında geri/ileri, sağda Web / Yerel Code -->
+      <div class="drag sb-top">
+        <button class="sb-ic" id="navBack" title="Geri (⌘[)" data-icon="back" disabled></button>
+        <button class="sb-ic" id="navFwd" title="İleri (⌘])" data-icon="forward" disabled></button>
+        <span class="spacer"></span>
+        <div class="mode-switch" id="modeSwitch" role="group" aria-label="Görünüm">
+          <button data-view="chat" title="Web: claude.ai (⌘K)" data-icon="chat"></button>
+          <button data-view="code" title="Yerel Code: Claude Code bu Mac'te (⌘K)" data-icon="code"></button>
+        </div>
       </div>
       <nav id="nav">
         <button class="nav-item nav-new" id="navNew" title="Yeni sohbet (⌘N)">
@@ -25,12 +31,11 @@
           <span class="nav-ic" data-icon="artifacts"></span><span>Artifacts</span><span class="nav-count" id="artCount"></span>
         </button>
       </nav>
-      <div class="section-label">Hesaplar</div>
-      <div id="accounts"></div>
+      <!-- Etkin hesabın ahtapotları ve oturumları: en yeniler, sonra projelere göre (renderer/sidebar.js) -->
+      <div id="sbList" class="sb-list"></div>
       <div class="sidebar-footer">
-        <button id="settingsBtn" class="nav-item" title="Ayarlar (⌘,)">
-          <span class="nav-ic" data-icon="settings"></span><span>Ayarlar</span><kbd>⌘,</kbd>
-        </button>
+        <button id="acctSwitch" class="acct-switch" aria-haspopup="menu"></button>
+        <button id="settingsBtn" class="sb-ic" title="Ayarlar (⌘,)" data-icon="settings"></button>
       </div>
     </aside>
 
@@ -94,6 +99,7 @@
   <script src="../node_modules/dompurify/dist/purify.js"></script>
   <script src="icons.js"></script>
   <script src="chat.js"></script>
+<script src="dikte.js"></script>
   <script src="mentions.js"></script>
   <script src="istem.js"></script>
   <script src="kabuk.js"></script>
@@ -117,6 +123,7 @@
   <script src="hafiza.js"></script>
   <script src="defter.js"></script>
   <script src="kurulum.js"></script>
+  <script src="sidebar.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

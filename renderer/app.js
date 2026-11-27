@@ -78,45 +78,7 @@ function toast(msg, ms = 3200) {
 }
 
 // ---------- Kenar çubuğu ve üst bar ----------
-
-// Hesaplar bir ağaç gibi: etkin hesabın altında iki görünümü (Yerel Code, Web) açılır.
-// Hesabın rengi etkin satırda "yanar"; aynı renk çalışma alanının üstündeki ışıkta da var.
-function renderSidebar() {
-  const nav = $('#accounts');
-  nav.innerHTML = '';
-  accounts().forEach((a, i) => {
-    const tabs = state.tabs[a.id] || [];
-    const running = tabs.filter((t) => !t.exited).length;
-    const attention = tabs.some((t) => t.attention);
-    const view = state.view[a.id] || 'code';
-    const isActive = state.page === 'account' && state.active === a.id;
-
-    const viewRow = (v, ic, label, count) =>
-      h('button', {
-        class: `acct-view ${isActive && view === v ? 'on' : ''}`,
-        title: v === 'code' ? 'Claude Code bu Mac\'te çalışır (⌘K ile geç)' : 'claude.ai: sohbet ve bulut oturumları (⌘K ile geç)',
-        onclick: (e) => { e.stopPropagation(); selectAccount(a.id, v); },
-      }, icon(ic, 14), h('span', {}, label), count ? h('span', { class: 'acct-view-count' }, count) : null);
-
-    nav.append(
-      h('div', {
-        class: `acct ${isActive ? 'active' : ''}`, style: `--c:${a.color}`, onclick: () => selectAccount(a.id),
-        title: [a.note, tilde(a.configDir || '~/.claude')].filter(Boolean).join('\n'),
-      },
-        h('div', { class: 'acct-row' },
-          h('span', { class: 'avatar' }, (a.name || '?').trim().charAt(0).toLocaleUpperCase('tr')),
-          h('span', { class: 'acct-name' }, a.name),
-          attention ? h('span', { class: 'pulse', title: 'Claude sizi bekliyor' }) : null,
-          running && !isActive ? h('span', { class: 'badge', title: `${running} açık oturum` }, running) : null,
-          i < 9 ? h('span', { class: 'acct-kbd' }, `⌘${i + 1}`) : null),
-        isActive
-          ? h('div', { class: 'acct-views' }, viewRow('code', 'terminal', 'Yerel Code', running), viewRow('chat', 'globe', 'Web'))
-          : null,
-        isActive ? octopusSidebar(a.id) : null) // renderer/octopus.js
-    );
-  });
-  refreshOctopusPanes(); // sekmeler ya da kayıt değişti: başın "Ahtapot" düğmesi ve açık ahtapot bölmeleri
-}
+// Kenar çubuğu renderer/sidebar.js'te (renderSidebar, sidebarSoon, gezinme geçmişi)
 
 function renderNav() {
   const onArtifacts = state.page === 'artifacts';
@@ -124,6 +86,7 @@ function renderNav() {
   $('#navArtifacts').classList.toggle('on', onArtifacts);
   $('#navNew').classList.toggle('on', onNew);
   $('#artCount').textContent = art.items.length || '';
+  navSoon(); // geri/ileri geçmişi (renderer/sidebar.js)
 }
 
 // Statik HTML'deki data-icon yer tutucularını ikonlarla doldur
@@ -322,6 +285,7 @@ function renderLauncher(acctId) {
       h('span', { class: 'spacer' }),
       picker,
       usageButton(acctId),
+      dictationButton(input, startNew), // sesli dikte (renderer/dikte.js)
       h('button', { class: 'send-btn', title: 'Başlat (Enter)', onclick: startNew }, icon('arrowUp', 17))));
 
   const rows = recents.length
@@ -627,7 +591,7 @@ function renderTabs(acctId) {
   pane.launcher.classList.toggle('active', !active);
   pane.addBtn.classList.toggle('on', !active);
   if (active) active.el?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  if (acctId === state.active) renderNav();
+  if (acctId === state.active) { renderNav(); sidebarSoon(); }
 }
 
 function activateTab(acctId, tab) {
@@ -977,6 +941,11 @@ function openSettings(tab) {
   const suggest = h('input', { type: 'checkbox', id: 'promptSuggestions', onchange: (e) => save({ promptSuggestions: e.target.checked }) });
   suggest.checked = state.cfg.promptSuggestions === true;
   const editorSel = h('select', { id: 'editorChoice', onchange: (e) => save({ editor: e.target.value }) });
+  // Sesli dikte dili (dikte.js): boş = sistem dili; liste cihaz üstü motorun desteklediği diller
+  const dictSel = h('select', { id: 'dictationLocale', onchange: (e) => save({ dictationLocale: e.target.value }) },
+    h('option', { value: '' }, 'Sistem dili'));
+  const dictNote = h('small', {}, 'Yazma kutusundaki mikrofon ya da ⌘⇧Space. Ses Mac\'ten çıkmaz (Apple\'ın cihaz üstü dikte motoru, macOS 26+); '
+    + 'dilin modeli yoksa ilk kullanımda bir kez iner. Enter bitirip gönderir, Esc iptal eder.');
   $('#setGeneral').replaceChildren(
     h('label', { class: 'acct-form-opt' }, awake, h('span', {}, 'Claude çalışırken Mac uyumasın'),
       h('small', {}, 'Bir sohbette tur sürerken sistem uykusu engellenir; ekran yine kararabilir.')),
@@ -987,7 +956,16 @@ function openSettings(tab) {
       h('small', {}, 'Her turdan sonra Claude Code bir sonraki mesajınızı tahmin eder; boş yazma kutusunda soluk görünür, Tab ile alınır. '
         + 'Aynı modele ayrı bir istektir (konuşmanın önbelleğini kullanır, az da olsa kullanım harcar). Yeni sohbetlerde geçerli.')),
     h('label', { class: 'acct-form-opt acct-form-select' }, h('span', {}, 'Editör'), editorSel,
-      h('small', {}, 'Claude bir dosyayı "editörde aç" dediğinde ve Değişiklikler bölmesinde kullanılır.')));
+      h('small', {}, 'Claude bir dosyayı "editörde aç" dediğinde ve Değişiklikler bölmesinde kullanılır.')),
+    h('label', { class: 'acct-form-opt acct-form-select' }, h('span', {}, 'Dikte dili'), dictSel, dictNote));
+  window.panel.dikteLocales().then((r) => {
+    const names = new Intl.DisplayNames(['tr'], { type: 'language' });
+    const name = (c) => { try { return names.of(c) || c; } catch { return c; } };
+    dictSel.replaceChildren(h('option', { value: '' }, r.system ? `Sistem dili (${name(r.system)})` : 'Sistem dili'),
+      ...r.supported.map((c) => h('option', { value: c }, name(c) + (r.installed.includes(c) ? '' : ' · indirilecek'))));
+    dictSel.value = [...dictSel.options].some((o) => o.value === state.cfg.dictationLocale) ? state.cfg.dictationLocale : '';
+    if (r.error) dictNote.textContent = r.error;
+  });
   window.panel.editorList().then((r) => {
     const auto = r.editors[0]?.name || 'varsayılan metin düzenleyici';
     editorSel.replaceChildren(h('option', { value: '' }, `Otomatik (${auto})`),
@@ -1045,7 +1023,9 @@ window.panel.onMenu((cmd, arg) => {
   }
   switch (cmd) {
     case 'sidebar': setSidebar(state.sidebarHidden); break;
+    case 'nav': navGo(arg); break;
     case 'newChat': newChat(); break;
+    case 'dictate': dictateShortcut(); break; // sesli dikte (renderer/dikte.js)
     case 'artifacts': state.page === 'artifacts' && !art.openId ? selectAccount(state.active) : showArtifacts(null); break;
     case 'account': selectAccount(arg); break;
     case 'simulator': {
@@ -1101,6 +1081,7 @@ async function init() {
   $('#navNew').onclick = newChat;
   $('#navArtifacts').onclick = () => showArtifacts(null);
   $('#settingsBtn').onclick = () => openSettings();
+  wireSidebar(); // renderer/sidebar.js
   for (const b of document.querySelectorAll('#modal .set-tab')) b.onclick = () => settingsTab(b.dataset.tab);
   $('#modalClose').onclick = closeSettings;
   $('#modalCancel').onclick = closeSettings;

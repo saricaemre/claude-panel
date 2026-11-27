@@ -7,6 +7,7 @@ const url = require('url');
 const chat = require('./chat-main');
 const artifacts = require('./artifacts');
 const simulator = require('./simulator');
+const dikte = require('./dikte');
 const browser = require('./browser');
 const terminals = require('./terminals');
 const preview = require('./preview');
@@ -209,6 +210,7 @@ function killAll() {
   terms.clear();
   chat.closeAll();
   simulator.detach(false);
+  dikte.killAll();
   hafiza.shutdown();
 }
 
@@ -230,6 +232,7 @@ ipcMain.handle('config:save', (_e, patch) => {
   if (typeof patch.sidebarHidden === 'boolean') cfg.sidebarHidden = patch.sidebarHidden;
   if (typeof patch.sidePanelOpen === 'boolean') cfg.sidePanelOpen = patch.sidePanelOpen; // sohbetin sağ yan paneli (yoksa kapalı)
   if (THEMES.includes(patch.theme)) cfg.theme = patch.theme;
+  if (typeof patch.dictationLocale === 'string' && /^([a-z]{2,3}(-[A-Za-z0-9]{2,8})*)?$/.test(patch.dictationLocale)) cfg.dictationLocale = patch.dictationLocale; // sesli dikte dili (dikte.js; boş = sistem dili)
   if (typeof patch.editor === 'string') cfg.editor = patch.editor;
   if (patch.autoCompact === 'ask' || patch.autoCompact === 'allow') cfg.autoCompact = patch.autoCompact;
   if (patch.welcome === 'pending' || patch.welcome === 'done') cfg.welcome = patch.welcome;
@@ -338,6 +341,7 @@ function buildMenu() {
         { label: 'iOS Simülatörü', accelerator: 'CmdOrCtrl+Shift+S', click: () => sendCmd('simulator') },
         { label: 'Tarayıcı', accelerator: 'CmdOrCtrl+Shift+B', click: () => sendCmd('browser') },
         { label: 'Değişiklikler', accelerator: 'CmdOrCtrl+Shift+D', click: () => sendCmd('changes') },
+        { label: 'Sesli dikte başlat / bitir', accelerator: 'CmdOrCtrl+Shift+Space', click: () => sendCmd('dictate') },
         { type: 'separator' },
         ...accountItems,
         { type: 'separator' },
@@ -358,6 +362,8 @@ function buildMenu() {
       label: 'Görünüm',
       submenu: [
         { label: 'Kenar çubuğunu gizle / göster', accelerator: 'CmdOrCtrl+B', click: () => sendCmd('sidebar') },
+        { label: 'Geri', accelerator: 'CmdOrCtrl+[', click: () => sendCmd('nav', -1) },
+        { label: 'İleri', accelerator: 'CmdOrCtrl+]', click: () => sendCmd('nav', 1) },
         { type: 'separator' },
         { label: 'Yazıyı büyüt', accelerator: 'CmdOrCtrl+=', click: () => sendCmd('font', 1) },
         { label: 'Yazıyı küçült', accelerator: 'CmdOrCtrl+-', click: () => sendCmd('font', -1) },
@@ -425,7 +431,10 @@ function createWindow() {
     return { action: 'deny' };
   });
 
-  contextMenu.attach(win.webContents);
+  // Sohbetteki satır içi kodda bir yol varsa menüde "Finder'da göster" (renderer/chat.js → __panelPathAt)
+  contextMenu.attach(win.webContents, {
+    pathAt: (p) => win.webContents.executeJavaScript(`window.__panelPathAt?.(${Number(p.x) || 0}, ${Number(p.y) || 0}) ?? null`),
+  });
   win.on('focus', clearDockAlert);
 
   win.on('close', (e) => {
@@ -507,6 +516,7 @@ app.whenReady().then(() => {
   danis.configure({ getThreshold: () => loadConfig().thresholds?.danis ?? null });
   sinav.configure({ getThreshold: () => loadConfig().thresholds?.sinav ?? null });
   opener.setup({ getEditor: () => loadConfig().editor || '' });
+  dikte.setup({ getConfig: loadConfig });
   applyTheme(themeOf(loadConfig()));
   nativeTheme.on('updated', () => { if (win && !win.isDestroyed()) win.setBackgroundColor(windowBg()); });
   buildMenu();

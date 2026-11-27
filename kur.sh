@@ -31,11 +31,19 @@ else
   echo "! AXe yok: iOS simülatörü çalışmaz. Kurmak için: brew install cameroncooke/axe/axe (sonra kur.sh'yi yeniden çalıştırın)"
 fi
 
+# Sesli dikte yardımcısı (Xcode ya da Command Line Tools ve macOS 26 SDK'sı; yoksa dikte dışında her şey çalışır)
+if xcrun --find swiftc >/dev/null 2>&1 && bash scripts/build-dikte.sh >/dev/null 2>&1; then
+  echo "→ Dikte yardımcısı derlendi"
+else
+  echo "! Dikte yardımcısı derlenemedi: sesli dikte çalışmaz (Xcode ya da 'xcode-select --install' ve macOS 26 gerekir)"
+fi
+
 echo "→ Mac uygulaması oluşturuluyor…"
 npx electron-packager . "Claude Panel" --platform=darwin --arch="$ARCH" --out=dist --overwrite --no-asar \
   --ignore='^/dist' --ignore='^/kur\.sh' --ignore='^/tests' --ignore='^/CLAUDE\.md' --ignore='^/\.claude' --ignore='^/\.git' \
   --ignore='^/native/build/(mc|modules)' --ignore='^/GUNLUK\.md' --ignore='^/ayarlari-esitle\.sh' --ignore='^/docs' \
-  --app-bundle-id=local.claude-panel
+  --app-bundle-id=local.claude-panel \
+  --usage-description.Microphone="Sesli dikte için: konuştuğunuz metin bu Mac'te yazıya çevrilir, ses dışarı gönderilmez."
 
 APP="dist/Claude Panel-darwin-$ARCH/Claude Panel.app"
 # Paketleyici yalnız ana ikiliyi imzalıyor; paket mühürlenmezse başka Mac'te "hasarlı" der. Ad-hoc imza (sertifikasız) yeterli.

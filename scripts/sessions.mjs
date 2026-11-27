@@ -1,4 +1,4 @@
-// Yardımcı süreç: bir hesabın (CLAUDE_CONFIG_DIR) geçmiş oturumlarını listeler ya da mesajlarını okur;
+// Yardımcı süreç: bir hesabın (CLAUDE_CONFIG_DIR) geçmiş oturumlarını listeler (bir klasörün ya da kenar çubuğu için bütün projelerin) ya da mesajlarını okur;
 // danışma (danis.js) için oturumun bir anından dal açar (fork) ve dalı siler (delete). Asıl oturum dosyasına yazılmaz.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -19,9 +19,32 @@ function findFile(sessionId) {
   return null;
 }
 
+// listSessions cwd'yi dosyanın başından okur; ilk mesajda büyük bir görsel varsa cwd o parçaya düşmez ve boş gelir.
+// Her kayıtta cwd olduğu için dosyanın sonundan (yoksa başından, en çok 8 MB) aranır.
+function cwdOf(sessionId) {
+  const file = findFile(sessionId);
+  if (!file) return undefined;
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+    const size = fs.fstatSync(fd).size;
+    const read = (pos, len) => { const b = Buffer.alloc(len); return b.toString('utf8', 0, fs.readSync(fd, b, 0, len, pos)); };
+    const find = (text) => { const m = [...text.matchAll(/"cwd":"((?:[^"\\]|\\.)*)"/g)].pop(); return m ? JSON.parse('"' + m[1] + '"') : undefined; };
+    const tail = Math.min(size, 256 * 1024);
+    let cwd = find(read(size - tail, tail));
+    for (let pos = 0; !cwd && pos < Math.min(size - tail, 8 * 1024 * 1024); pos += 1024 * 1024) cwd = find(read(pos, 1024 * 1024 + 4096));
+    return cwd;
+  } catch { return undefined; } finally { if (fd != null) fs.closeSync(fd); }
+}
+
 try {
   if (payload.op === 'list') {
     const sessions = await listSessions({ dir: payload.dir, limit: 30, includeProgrammatic: true });
+    process.stdout.write(JSON.stringify({ ok: true, sessions }));
+  } else if (payload.op === 'all') {
+    // Kenar çubuğu: bütün projelerin en yeni oturumları; yalnız listede gereken alanlar
+    const sessions = (await listSessions({ limit: payload.limit || 200, includeProgrammatic: true }))
+      .map(({ sessionId, summary, customTitle, firstPrompt, lastModified, cwd, gitBranch }) => ({ sessionId, summary, customTitle, firstPrompt, lastModified, cwd: cwd || cwdOf(sessionId), gitBranch }));
     process.stdout.write(JSON.stringify({ ok: true, sessions }));
   } else if (payload.op === 'messages') {
     const messages = await getSessionMessages(payload.sessionId, { dir: payload.dir });

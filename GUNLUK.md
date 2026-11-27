@@ -5,6 +5,80 @@ Kurallar, dosya haritası ve tuzaklar `CLAUDE.md`'de; bu dosya geçmişi tutar. 
 
 ---
 
+## 2026-11-13 · Yanıtların yazısı SF Pro
+
+- İstek: Claude'un yanıtları da arayüzle aynı sistem yazısında olsun (Emre'nin ekran görüntüsündeki SF Pro).
+- Yapılan: `--serif` artık `var(--ui)` (yanıtlar, soru/plan kartları, artifact ve defter başlıkları); yanıt içindeki h1/h2 Didot yerine kalın SF. Panelin büyük başlıkları (yeni sohbet, ayarlar, karşılama) Didot kaldı.
+- Doğrulama: `npm run check`, `npm test` geçti; `tests/out/7m-defter.png`'de yanıtlar SF.
+- Bekleyen: Emre'nin görsel onayı; Didot başlıklar da değişsin mi.
+
+## 2026-11-12 · Sesli dikte
+
+- **İstek** (Emre): Claude masaüstündeki gibi sesli dikte; konuşarak iş yaptırabilmek.
+- **Yapılan**: yazma kutusunda (sohbet ve yeni sohbet ekranı) mikrofon düğmesi, menüde "Sesli dikte başlat / bitir" (⌘⇧Space). Konuştukça metin imlecin yerine canlı yazılır, dinlerken düğme ses düzeyini gösteren altın bir hap olur. Düğme ya da ⌘⇧Space bitirir (metin kutuda kalır), Enter bitirip gönderir, Esc iptal eder. Motor Apple'ın cihaz üstü `DictationTranscriber`'ı (`native/dikte.swift`, macOS 26+): ses Mac'ten çıkmaz, bağımlılık yok. Mikrofon arayüzde açılır, 16 kHz PCM ana süreç üzerinden yardımcının stdin'ine gider (`dikte.js`). Ayarlar → Genel → "Dikte dili" (varsayılan sistem dili). `kur.sh` yardımcıyı derler ve uygulamaya Türkçe mikrofon açıklaması yazar.
+- **Kararlar**: Web Speech API Electron'da çalışmaz (Google anahtarı ister). Whisper iyi olurdu ama ~1 GB model ve bağımlılık getirirdi. `SpeechTranscriber` Türkçe'yi desteklemiyor, `DictationTranscriber` destekliyor. Ölçümde Türkçe cümle kelimesi kelimesine doğru çıktı, yardımcı 0,06 sn'de hazırdı.
+- **Doğrulama**: `npm run check`, `npm test` (yeni adım: sahte mikrofon + sahte yardımcı; imlecin yerine yazma, bitirme, Esc iptali, ⌘⇧Space + Enter ile gönderme, desteklenmeyen dil). İlk koşu gerçek bir hatayı yakaladı: iptal stdin'i kapatınca yardımcı metni kesinleştiriyordu, artık yalnız SIGTERM gidiyor. Dar sütunda (900 px, yan bölme açık) mikrofon çubuğu üç satıra taşırdı (var olan `composerBar` assert'i yakaladı): orada kutu boşken gönderin yerinde mikrofon, yazı varken gönder görünür (yeni assert). Bozma: arayüzün sesi göndermesi kapatılınca adım kırmızıya döndü. Son koşu: tüm testler geçti. Gerçek motor panelsiz `say -v Yelda` sesiyle denendi.
+- **Bekleyen**: Emre'nin gerçek mikrofonla denemesi (ilk seferde macOS mikrofon izni sorar) ve `bash kur.sh` (panel açıkken koşulamadı; bu oturum panelin içinde). Gerçek konuşmada noktalamanın gelip gelmediği ölçülmedi.
+
+---
+
+## 2026-11-12 · Sağ tık: yoldan "Finder'da göster"
+
+- **İstek** (Emre): Claude yanıtta bir dosya yolu verince (satır içi kod) sağ tıklayıp Finder'da gösterebilmek.
+- **Yapılan**: Electron'un `context-menu` parametreleri DOM öğesini vermediği için ana süreç, ana pencerede sağ tıklanınca `executeJavaScript` ile arayüze sorar (`window.__panelPathAt(x, y)`, renderer/chat.js): imlecin altındaki satır içi `code`'un metni (kod bloğu değil) ve sohbetin klasörü. `contextmenu.js` → `resolvePath` yolu çözer (`~`, sohbetin klasörüne göre göreli yol, sondaki noktalama, `:12`, `:12:3`, `#L2-3` atılır) ve dosya/klasör varsa menünün başına "Finder'da göster" (`shell.showItemInFolder`) ve "Yolu kopyala" koyar. Kodda yol yoksa seçili metin denenir. iframe'lerde ve yazma alanında sorulmaz.
+- **Doğrulama**: `npm run check`, `npm test` (yeni adım: mutlak yol → Finder günlüğe `reveal` sohbetin klasörü; `yol-deneme.txt:12` → "Yolu kopyala" tam yolu verir; olmayan dosyada ve kod olmayan yerde öğe yok). Arayüzün yanıtı `null`'a çevrilince adım kırmızıya döndü.
+- **Bekleyen**: kurulu uygulamada (`bash kur.sh`) gerçek yerel menüyle deneme. macOS sağ tıkta kelimeyi seçtiği için menüde yolun altında "Google'da ara: “<kelime>”" de çıkar.
+
+---
+
+## 2026-11-10 · Sıradaki alt ajan raporlarında boş `result`
+
+- **İstek** (Emre): otomatik kipte sıradaki alt ajan raporlarında gelen boş `result` için tur sonu işlerini düzelt (CLAUDE.md §7, `olcum/rapor-kuyrugu.mjs`); sahte CLI'ye bu davranışı ekle, e2e'ye adım yaz.
+- **Ölçüm yeniden** (gerçek CLI 2.1.322, sahte API, 0 token): asıl `result` → `completed` → `init` → boş `result` (`num_turns: 0`) → `init` → raporların turu → `result` → `idle`. Arada `running` ya da `started` yok. İkinci bir sorun da çıktı: raporların turu panelde boşta görünüyordu (meşgul işareti yalnız `started` ve `running`'den geliyordu).
+- **Yapılan**:
+  - `chat-main.js` → `orphanResult`: tur kapalıyken (`c.inTurn` yok) gelen boş başarılı `result` yutulur; tur sonu işleri (`sessions.turnEnded`, `compaction.refresh` → sınav, `hafiza.noteTurn`, `c.waiters`) çalışmaz, arayüze gitmez.
+  - Tur kapalı ve sohbet boştayken gelen `init` turu açar (ana süreç `setBusy` + `sessions.noteBusy`; arayüzde `handleSystem` `init`). `idle` gelince tur ve alınmamış mesaj yoksa ana süreç meşgulü bırakır (init'ten sonra tur gelmezse takılmasın).
+  - Sahte CLI: "alt görev: … sıradaki ajanlar" turu ölçülen akışı yollar (`reportQueueTurn`, günlük `RAPORKUYRUGU`); `init` gövdesi `initOut()`'a alındı.
+  - e2e "Yan oturum" adımına alt adım: kolun sırası (yan oturum) bu turu koşar; raporların turunda sekme meşgul (arayüz `data-status`, ana süreç geri sarma reddi), başlatan sohbete tam iki bildirim ("Ajanlar çalışıyor", "Raporlar alındı (2)"), aynı rapor bir kez iletilir.
+- **Kararlar**: boş `result`'ı tanımak için `num_turns: 0` + boş metin + `success` yetmez (kancanın engellediği tur ve yerel komutlar da öyle bitebilir); bu yüzden "turu açan yok" (`c.inTurn` kapalı) şartı da var. Meşgul işareti asistan mesajını beklemeden `init`'te: API çağrısı süresince de "çalışıyor" görünsün.
+- **Doğrulama**: `npm run check` 84 dosya temiz. `npm test` 105 adım geçti (iki temiz koşu). Bozma: ilk koşu sahte CLI'de "rapor" kelimesi artifact turunu seçtiği için düştü (tetik değiştirildi). `orphanResult` kapatılınca "boş result ikinci bir rapor bildirimi doğurdu" (3 bildirim); arayüzün `init` kuralı kapatılınca "meşgul görünmüyor (arayüz)"; ana sürecinki kapatılınca "meşgul sayılmıyor (ana süreç)". Üçü de kırmızıya döndü.
+- **Bekleyen**: Emre: gerçek hesapla otomatik kipte bir kolda iki arka plan alt ajanı (başa rapor bir kez mi gidiyor, kol raporların turunda "çalışıyor" mu). Tek rapor sıradayken akış ölçülmedi.
+
+## 2026-11-10 · Agent SDK 0.3.322 (CLI 2.1.322)
+
+- **İstek** (Emre): panelin güncel olmayan yanı var mı? SDK 12 sürüm gerideydi. "Agent SDK'yı 0.3.322'ye yükselt, CLAUDE.md'deki yükseltme sırasıyla."
+- **Yapılan**: `package.json` `^0.3.322` ve `package-lock.json`. Panelin kodu ve sahte CLI değişmedi. Yeni ölçüm betiği `olcum/rapor-kuyrugu.mjs` eklendi. İş ayrı bir kopyada (`.claude/worktrees/sdk-0322`, dal `panel/sdk-0322`) yapıldı, çünkü aynı anda başka bir oturum ana klasörde kenar çubuğu üzerinde çalışıyordu.
+- **Getirdikleri**:
+  - Fable 5.2 (`fable` → `claude-fable-5-2`). Panel seçimi takma adla sakladığı için kendiliğinden geçer.
+  - Güvenlik düzeltmeleri: Bash izin denetimini atlatma, worktree açarken sandbox kaçışı, `sed`'in izin denetimini atlaması, MCP OAuth'un yönlendirmede gizli anahtar göndermesi.
+  - Hızlı mod ve uzun oturumda bellek düzeltmeleri.
+- **Doğrulama**:
+  - Sürüm notları okundu (SDK ve CLI CHANGELOG).
+  - `sdk.d.ts` farkında yalnız ekleme var. Panelin çağırdığı SDK yöntemleri ve kullandığı seçenek/protokol adları (`usage_EXPERIMENTAL_…`, `cancelQueued`, `perTaskStopAffordance`, `onElicitation`, `enableFileCheckpointing`, `resumeSessionAt`…) iki `sdk.mjs`'te de duruyor.
+  - `surum`, `arka-plan` (bir kez `CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1` ile) ve `geri-sarma` eski ve yeni CLI'de koşuldu. Çıktılar aynı. Farklar: kimlikler, Skills satırının boyutu, init'teki yeni alanlar ve kayıttaki yeni `tools-used` satırı (uuid'siz).
+  - Mesaj göndermeden `supportedModels`: Fable artık 5.2.
+  - `npm run check`: 83 dosya temiz.
+  - `npm test`: 1. koşu terminal adımında düştü. O sırada öbür oturumun e2e'si de koşuyordu; düşen koşunun günlüğü saklanmadı. 2. koşu tarayıcı indirme adımında düştü (bilinen yarış, 2026-10-26). 3. koşu tek başına koştu, 103 adımın hepsi geçti.
+- **Bulgu** (`rapor-kuyrugu.mjs`): otomatik kipte ana tur sürerken biten iki arka plan alt ajanının raporu tek model çağrısıyla yanıtlanıyor. Önce boş bir `result` geliyor (`num_turns: 0`, `result: ""`), sonra asıl tur. Bu 2.1.310'da da böyleydi, yani yükseltmeyle gelmedi. `chat-main.js` tur sonu işlerini her `result`'ta çalıştırıyor. Kodu okuyunca şu sonuç çıkıyor: kolda başa önceki rapor ikinci kez gidiyor olmalı. Panelde denenmedi, düzeltilmedi (CLAUDE.md §7).
+- **Tuzak**: npm paket adıyla kurulunca kökün `postinstall`'unu çalıştırmıyor; `spawn-helper` 644 kaldı. Çözüm `npm run postinstall` (CLAUDE.md §5).
+- **Ana klasöre alındı** (Emre'nin onayıyla, aynı gün): yama uygulandı (kenar çubuğu işinin commit'lenmemiş değişikliklerinin yanına), `npm install` + `npm run postinstall` koşuldu (SDK 0.3.322, CLI 2.1.322, `spawn-helper` 755), `npm run check` 84 dosya temiz. `npm test` ana klasörün bütün hâliyle iki kez koşuldu: 1. koşu yine tarayıcı indirme adımında düştü, 2. koşuda 105 adımın hepsi geçti. Ayrı kopya ve `panel/sdk-0322` dalı silindi (dalda commit yoktu). Commit edilmedi.
+- **Bekleyen**: Emre: gerçek hesapla bir tur ve `bash kur.sh`. Boş `result` için düzeltme ve e2e adımı (ayrı iş). Tarayıcı indirme adımı bugün 4 koşunun 2'sinde düştü; kararsızlık sıklaşmış olabilir.
+
+## 2026-11-10 · Kenar çubuğu: Claude masaüstü düzeni
+
+- **İstek** (Emre): Claude masaüstü uygulamasının kenar çubuğunun ekran görüntüsü; "bu panelimizin de böyle gözükmesini sağla, şu anki görünümü beğenmiyorum, daha iyi bir kullanıcı deneyimi istiyorum."
+- **Önce**: kenar çubuğu bir hesap ağacıydı (marka, Yeni sohbet, Artifacts, "Hesaplar" başlığı, etkin hesabın altında Yerel Code / Web ve ahtapotlar). Oturumlara yalnız sekme şeridinden ve yeni sohbet ekranındaki "Geçmiş" penceresinden ulaşılıyordu.
+- **Yapılan** (`renderer/sidebar.js`, yeni):
+  - Üst satır: kenar çubuğu düğmesinin sağında geri/ileri (gezinme geçmişi: hesap + görünüm + sekme ya da yeni sohbet ekranı, Artifacts; ara hâller kaydedilmesin diye konum bir kare sonra yazılır; kapanan sekme atlanır; Görünüm menüsünde ⌘[ / ⌘]), sağda Web / Yerel Code anahtarı (eskiden hesabın altındaki iki satır). Marka yazısı kalktı.
+  - Orta: etkin hesabın oturumları. Önce ahtapotlar (eski liste), sonra en yeni 5 oturum ("Daha fazla göster" ile 15), sonra projeler: klasöre göre gruplu, açılıp kapanan başlıklar (ad + ok), üzerine gelince "+" (o klasörde yeni sohbet ekranı) ve "⋯" (devam et, geçmiş, terminal, Finder, son klasörlerden kaldır). Projeler kapalı başlar; etkin sohbet en yenilerde görünmüyorsa projesi açılır; kullanıcının seçimi `localStorage.sbGroups`'ta. Satıra tıklayınca açık sekmeye geçer, değilse oturum "Devam et" ile açılır (aynı oturumun iki sohbette açılmaması kuralı `createChatTab`'de zaten var). Sağdaki nokta: açık (sönük), çalışıyor (altın, nefes alır), sizi bekliyor (turuncu). Sağ tık ve "⋯": sohbette aç, terminalde aç (açık değilse), Finder, sekmeyi kapat.
+  - Ahtapota ait oturumlar (baş, önceki bedenler, kollar) genel listeye girmez: "Ahtapotlar"da duruyorlar ve kapanan kolun kenar çubuğundan kalkması Emre'nin 2026-10-20 kararı. Kolun ilk mesajına panelin eklediği "--- …" kısımları başlığa girmez.
+  - Alt satır: hesap seçici (madalyon, ad · açıklama, ok; başka hesapta Claude bekliyorsa o hesabın renginde nabız). Menüde hesaplar (açık oturum sayısı ya da nabız, ⌘1…⌘9, seçili işaret) ve "Hesapları yönet…". Yanında Ayarlar (yalnız ikon).
+  - Veri: `chat:allSessions` → `scripts/sessions.mjs` `all` (SDK `listSessions`, klasörsüz: bütün projeler, en yeni 200, yalnız okunur; Emre'nin Max hesabında 0,25 sn). Gerçek kayıtlarda 200 oturumun 21'inde `cwd` boş geldi: ilk mesajda büyük görsel olunca SDK'nın okuduğu baş parçaya düşmüyor; `cwdOf` dosyanın sonundan (yoksa başından, en çok 8 MB) bulur. Liste 30 sn önbellekte, her tur sonunda 1,5 sn sonra yenilenir; açık sekmeler (henüz kaydı olmayan yeni sohbet de) listeye canlı katılır, açılan eski oturum en yenilere çıkar.
+  - Kenar çubuğu 248 → 272 px. Ayrı kopyanın oturumları ana klasörün projesinde.
+- **Kararlar**: sekme şeridi kaldı (terminaller ve açık sohbetler orada; kaldırmak ayrı iş). Görsel dil "Gece ve Şampanya" kaldı; liste satırları masaüstündeki gibi yalın.
+- **Doğrulama**: `npm run check`; `npm test` 105 adım geçti. Yeni adımlar: "Kenar çubuğu: hesap seçici menüsü, oturumlar…" (menüde üç hesap, Pro'ya geçiş ve boş liste, Max'in geçmiş oturumu en yenilerde ve WFC projesinde, proje kapalı başlar, açılınca içinde, seçim saklanır) ve "Kenar çubuğu: açık oturum seçili, geri/ileri, kapanan oturum listeden açılır" (seçili ve noktalı satır, geri → yeni sohbet ekranı, ileri → oturum, kapatıp listeden açınca `--resume`, açık oturuma tıklayınca yeni süreç yok); "yavaş düşün" adımında satırın "çalışıyor" ve sonra "açık" noktası. Eski hesap ağacına bakan assert'ler (hesap sayısı, görünüm satırları, ahtapot seçicileri, Web'e geçiş, Ayarlar düğmesinin yazısı) yenilerine çevrildi. Bozma: projeler açık başlatılınca "proje başlığı kapalı başlamalı" ile, satırdan oturum açma kapatılınca ikinci adım kırmızıya döndü. Bozma koşularından ikisi bozulan yere gelmeden ilgisiz yerlerde düştü: bağlayıcı menüsünde tıklama takıldı (§7'deki bilinen `claude.ai/directory` kararsızlığı) ve `@dosya` adımında git dışı tarama 2 sn'de boş döndü (yeni; aynı adım öbür dört koşuda geçti, kenar çubuğunun yardımcı süreci tek başına ~0,3 sn). Ahtapot ayıklamasından sonraki son tam koşu da geçti. Ekran görüntüleri koyu ve açık temada bakıldı (`7f-octopus-kollar.png`, `9b-acik-octopus.png`); sahte oturumlarla ayrı bir önizleme de alındı.
+- **Bekleyen**: Emre'nin görsel onayı ve gerçek hesapla deneme (`bash kur.sh`); gerçek AI başlıkları zaten kayıtta (Max hesabında "Orkestra kurma: Fable 5.2 geliştirme" gibi geldi). Oturum yeniden adlandırma, sabitleme, silme ve arama yok. claude.ai sohbetleri listede yok (Web görünümünün kendi kenar çubuğu var). ⌘[ / ⌘] Türkçe Q klavyede ⌥ ile yazılan tuşlar; kısayol orada denenmedi.
+
 ## 2026-10-26 · Sağ tık menüsü
 
 - **İstek** (Emre): sohbette seçili bir bağlantıya sağ tıklayınca hiçbir şey çıkmıyordu; "Google'da aç", "Kopyala" gibi seçenekler istendi.

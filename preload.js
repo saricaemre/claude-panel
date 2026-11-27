@@ -18,6 +18,15 @@ contextBridge.exposeInMainWorld('panel', {
   onTermQuery: (cb) => ipcRenderer.on('term:query', (_e, id, op, args) => cb(id, op, args)),
   termReply: (id, reply) => ipcRenderer.send('term:reply', id, reply),
 
+  // Sesli dikte (dikte.js): ses arayüzün mikrofonundan 16 kHz Int16 PCM olarak gider, metin dikte:event ile döner
+  dikteStart: () => ipcRenderer.invoke('dikte:start'),
+  dikteAudio: (id, chunk) => ipcRenderer.send('dikte:audio', id, chunk),
+  dikteStop: (id) => ipcRenderer.send('dikte:stop', id),
+  dikteCancel: (id) => ipcRenderer.send('dikte:cancel', id),
+  dikteLocales: () => ipcRenderer.invoke('dikte:locales'),
+  dikteMicSettings: () => ipcRenderer.invoke('dikte:micSettings'),
+  onDikte: (cb) => ipcRenderer.on('dikte:event', (_e, id, msg) => cb(id, msg)),
+
   chatStart: (opts) => ipcRenderer.invoke('chat:start', opts),
   chatSend: (id, content, uuid) => ipcRenderer.send('chat:send', id, content, uuid), // uuid: mesajın kimliği (geri sarma)
   chatRewindPreview: (id, uuid) => ipcRenderer.invoke('chat:rewindPreview', id, uuid),
@@ -50,6 +59,7 @@ contextBridge.exposeInMainWorld('panel', {
   skillsCreate: (accountId, name, description) => ipcRenderer.invoke('skills:create', accountId, name, description),
   chatCommands: (chatId) => ipcRenderer.invoke('chat:commands', chatId),
   chatSessions: (accountId, cwd) => ipcRenderer.invoke('chat:sessions', accountId, cwd),
+  chatAllSessions: (accountId) => ipcRenderer.invoke('chat:allSessions', accountId),
   chatHistory: (accountId, sessionId, cwd) => ipcRenderer.invoke('chat:history', accountId, sessionId, cwd),
   onChatMsg: (cb) => ipcRenderer.on('chat:msg', (_e, id, msg) => cb(id, msg)),
   onChatEnd: (cb) => ipcRenderer.on('chat:end', (_e, id, err) => cb(id, err)),

@@ -15,7 +15,7 @@ Emre: "hepsini sıra sıra yapıcaz" (2026-10-25). Her madde **ayrı, taze bir o
 | 6 | Kuyruk kontrolü: sıradaki mesajı geri al / hemen gönder | bitti 2026-10-26 | bekliyor |
 | 7 | `@dosya` tamamlama | bitti 2026-10-26 | bekliyor |
 | 8 | MCP elicitation (sunucunun form / adres isteği) | bitti 2026-10-26 | bekliyor |
-| 9 | Agent SDK güncellemesi (0.3.300 → 0.3.310) | bitti 2026-10-25 | bekliyor |
+| 9 | Agent SDK güncellemesi (0.3.300 → 0.3.310; 0.3.310 → 0.3.322) | bitti 2026-10-25; 2026-11-10 | bekliyor |
 | 10 | Küçük kolaylıklar: önerilen istem, istem geçmişi, `!` kabuk kipi, sınırda otomatik devam | bitti 2026-10-26 | bekliyor |
 
 Ayrıntı ve ölçümler: 1–10 için `GUNLUK.md` (2026-10-25, 2026-10-26) ve `CLAUDE.md` §5 "Geri sarma", "Arka plan görevleri", "Satır yorumları", "Önizleme", "İzin retleri", "Kuyruk", "`@dosya` önerileri", "MCP elicitation", "Agent SDK yükseltmesi", "Küçük kolaylıklar".
@@ -95,6 +95,7 @@ Ayrıntı ve ölçümler: 1–10 için `GUNLUK.md` (2026-10-25, 2026-10-26) ve `
 - **Adımlar**: sürüm notları (npm / GitHub CHANGELOG) → eski ve yeni `sdk.d.ts` farkı (yalnız panelin kullandıkları: `Options`, `Query` yöntemleri, kullanılan mesaj tipleri; `diff` çıktısı süzülür, bağlama tamamı alınmaz) → `package.json` → `npm install` → `olcum/` betikleri yeni CLI'yle yeniden (geri sarma, arka plan) → `npm test` → Emre: gerçek hesapla tur, `kur.sh`.
 - **Dikkat**: CLAUDE.md §5'teki "ölçüldü" notlarının çoğu 2.1.300'e ait; davranış değiştiyse not güncellenir. Kullanım çağrısı deneysel adla (`usage_EXPERIMENTAL_…`); adı değişirse arayüz "bilgi yok" der (§5).
 - **Sonuç** (2026-10-25): 0.3.310 (CLI 2.1.310). Tip farkı yalnız ekleme; panelin çağırdığı yöntemlerin hepsi yerinde. Üç betik eski ve yeni CLI'de aynı çıktıyı verdi (kimlikler ve araç listesi dışında). Uyarlanan tek yer bağlam satırlarının `id`'si (arayüz Türkçe adı ondan bulur). Ayrıntı: `GUNLUK.md`, CLAUDE.md §5 "Agent SDK yükseltmesi". Sonraki yükseltmede aynı yol: `olcum/surum.mjs`.
+- **Sonuç** (2026-11-10): 0.3.322 (CLI 2.1.322). Tip farkı yine yalnız ekleme. `surum`, `arka-plan` (iki kez) ve `geri-sarma` eski ve yeni CLI'de aynı çıktıyı verdi (kimlikler, skill boyutu, yeni init alanları ve kayıttaki `tools-used` satırı dışında). Kod değişmedi, sahte CLI değişmedi. Getirdikleri: Fable 5.2 (`fable` takma adı) ve güvenlik düzeltmeleri. Yeni ölçüm `olcum/rapor-kuyrugu.mjs`: otomatik kipte sıradaki alt ajan raporlarında boş `result`. Bu iki sürümde de var. Aynı gün düzeltildi: boş `result` tur sayılmaz, ardından `init`'le açılan raporların turu meşgul sayılır (CLAUDE.md §5 "Sıradaki alt ajan raporları", e2e'de adım). Ayrıntı: `GUNLUK.md`, CLAUDE.md §5 "Agent SDK yükseltmesi".
 
 ### 10 · Küçük kolaylıklar (her biri kısa; bir ya da iki oturum)
 
@@ -121,7 +122,10 @@ node docs/claude-code-eksikleri/olcum/arka-plan.mjs "$PWD/node_modules/@anthropi
 - `elicitation.mjs` + `elic-sunucu.mjs` (madde 8): MCP elicitation. Senaryolar: `kabul`, `ret`, `vazgec`, `yok` (onElicitation yok), `yanlis` / `eksik` (şemaya uymayan içerik), `kesinti` (beklerken interrupt), `zaman` (sunucunun zaman aşımı; `ORT_ELIC_TIMEOUT=3000` ile), `adres`, `adres-ret`, `adres-hata` (-32042), `izin` (permissionDisplay `_meta`), `kanca` (Elicitation kancası). Sunucunun gördüğü istemci yetenekleri ve yanıtlar `<kök>/sunucu.jsonl`'a.
 - `kolayliklar.mjs` (madde 10): kipler `oneri` (promptSuggestions: ilk tur, araçlı tur, boş ve "Let me" önerisi, plan kipi, öneri gelmeden yeni mesaj; öneri isteğinin biçimi), `kabuk` (shouldQuery: false boştayken ve Claude çalışırken, sonraki isteğe birleşme, kayıt satırları, checkpoint, `UserPromptSubmit` kancası, ardından öneri, geri sarma `resumeSessionAt` ve `resumeDropsTurn`), `sinir` (`anthropic-ratelimit-unified-*` başlıkları: allowed, allowed_warning, 429 rejected; `ORT_AUTH=oauth` sahte OAuth jetonuyla, yoksa API anahtarıyla).
 - `surum.mjs` (madde 9): SDK yükseltmesinde panelin dayandığı davranışlar. Modele göre araç listesi (yüklü / ertelenen, `TodoWrite` / `TaskCreate`), `alwaysLoad` işareti, mesajsız `getContextUsage` satırları (`id` / `name` / `kind`), init alanları, `supportedModels`, kancalar (`SessionStart`, `UserPromptSubmit` block, `PreCompact` block), girişsiz `accountInfo`. Eski SDK geçici bir klasöre kurulup aynı betik ikisiyle koşulur, çıktılar `diff`'lenir.
+- `rapor-kuyrugu.mjs` (2026-11-10): otomatik kipte (Opus 5.5, `CLAUDE_CODE_AUTO_MODE_SERVER=0`) ana tur iki arka plan alt ajanı açıp yavaş biter. Ajanlar bu sürede biter, raporları sırada bekler. Her `result` (`num_turns`, `result`), lifecycle ve `session_state_changed` ile ana API çağrılarının gördüğü bildirim sayısı yazılır.
 
 **Not** (CLI 2.1.304+): özel `ANTHROPIC_BASE_URL` arkasında araç araması açık. Ertelenen araçlar isteğin `tools` listesinde değil, adları bir `<system-reminder>`'da; bir aracın varlığı ölçülürken ikisine de bakılır. 2.1.300'de kapalıydı, bütün araçlar `tools`'ta giderdi.
+
+**Not** (CLI 2.1.319+): otomatik kip özel `ANTHROPIC_BASE_URL` arkasında sunucu denetimi ister. Yerleşik sınıflandırıcıyı kullanmak için ortama `CLAUDE_CODE_AUTO_MODE_SERVER=0` konur. Otomatik kipte `messages`'ın sonunda `system` rollü bir mesaj durur; anahtar kelime son kullanıcı mesajında aranır.
 
 Yeni ölçüm bunlardan biri kopyalanarak yazılır: sahte API'ye yeni anahtar kelime, sürücüye yeni adım. Çıktı dosyaya yazılıp yalnız ilgili satırlar okunur.

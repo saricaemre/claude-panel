@@ -3,6 +3,8 @@
 // Sayfanın kendi menüsü olan yerlerde (ör. ahtapot kolları, contextmenu'da preventDefault) bu olay hiç gelmez.
 const { app, BrowserWindow, Menu, clipboard, shell } = require('electron');
 const fs = require('fs');
+const os = require('os');
+const path = require('path');
 
 const SEARCH = 'https://www.google.com/search?q=';
 
@@ -15,16 +17,48 @@ function openExternal(url) {
   shell.openExternal(url);
 }
 
+// Testte Finder açılmaz; opener.js'in günlüğüyle aynı biçim
+function reveal(abs) {
+  if (process.env.CLAUDE_PANEL_OPEN_LOG) {
+    fs.appendFileSync(process.env.CLAUDE_PANEL_OPEN_LOG, JSON.stringify({ how: 'reveal', args: [abs] }) + '\n');
+    return;
+  }
+  shell.showItemInFolder(abs);
+}
+
+// Sohbetteki satır içi koddan ya da seçimden gelen metni var olan bir dosya/klasör yoluna çevirir; değilse null.
+// ~ ev klasörü, göreli yol sohbetin klasörüne göre; sondaki noktalama, :12 / :12:3 / #L2-3 atılır.
+function resolvePath(text, cwd) {
+  let t = String(text || '').trim().replace(/^["'`‘“]+|["'`’”]+$/g, '');
+  if (!t || t.length > 1024 || /[\n\0]/.test(t)) return null;
+  t = t.replace(/[.,;:!?)\]]+$/, '').replace(/(:\d+){1,2}$|#L\d+(-L?\d+)?$/, '');
+  if (t === '~' || t.startsWith('~/')) t = os.homedir() + t.slice(1);
+  if (!path.isAbsolute(t)) {
+    if (!cwd || !path.isAbsolute(cwd)) return null;
+    t = path.resolve(cwd, t);
+  }
+  t = path.normalize(t);
+  try { fs.statSync(t); } catch { return null; }
+  return t.length > 1 ? t.replace(/\/$/, '') : t;
+}
+
 function short(text, n = 32) {
   const t = text.replace(/\s+/g, ' ').trim();
   return t.length > n ? t.slice(0, n - 1) + '…' : t;
 }
 
-// Menünün öğeleri; params Electron'un context-menu olayından
-function template(p, wc) {
+// Menünün öğeleri; params Electron'un context-menu olayından, file: imlecin altındaki koddaki ya da seçimdeki yol
+function template(p, wc, file = null) {
   const groups = [];
   const sel = (p.selectionText || '').trim();
   const f = p.editFlags || {};
+
+  if (file) {
+    groups.push([
+      { label: process.platform === 'darwin' ? "Finder'da göster" : 'Klasörde göster', click: () => reveal(file) },
+      { label: 'Yolu kopyala', click: () => clipboard.writeText(file) },
+    ]);
+  }
 
   if (p.isEditable && p.misspelledWord) {
     const fixes = (p.dictionarySuggestions || []).slice(0, 5).map((s) => ({ label: s, click: () => wc.replaceMisspelling(s) }));
@@ -92,13 +126,21 @@ function popup(menu, wc) {
 }
 
 // skip(): menü açılmasın (ör. Claude tarayıcı bölmesinde sağ tıklarken: CDP girdisi de bu olayı üretir)
-function attach(wc, { skip } = {}) {
-  wc.on('context-menu', (_e, params) => {
+// pathAt(params): imlecin altındaki koddaki metni ve sohbetin klasörünü verir ({ code, cwd }); yalnız ana pencerede
+function attach(wc, { skip, pathAt } = {}) {
+  wc.on('context-menu', async (_e, params) => {
     if (skip?.()) return;
-    const items = template(params, wc);
+    let file = null;
+    const main = !params.frame || (params.frame.processId === wc.mainFrame.processId && params.frame.routingId === wc.mainFrame.routingId);
+    if (pathAt && main && !params.isEditable) {
+      const at = await Promise.resolve(pathAt(params)).catch(() => null);
+      if (at) file = resolvePath(at.code, at.cwd) || resolvePath(params.selectionText, at.cwd);
+    }
+    if (wc.isDestroyed()) return;
+    const items = template(params, wc, file);
     if (!items.length) return;
     module.exports.popup(Menu.buildFromTemplate(items), wc);
   });
 }
 
-module.exports = { attach, template, popup };
+module.exports = { attach, template, popup, resolvePath };
